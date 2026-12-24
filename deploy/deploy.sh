@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Déploiement de Timer par INSUFFLE sur le VPS (à lancer en root).
-#   curl -fsSL https://raw.githubusercontent.com/ylureault/Timer/claude/refonte-insuffle-0x4Rz/deploy/deploy.sh | sudo bash
+#   curl -fsSL -o /tmp/deploy.sh https://raw.githubusercontent.com/ylureault/Timer/claude/refonte-insuffle-0x4Rz/deploy/deploy.sh && sudo bash /tmp/deploy.sh
 set -euo pipefail
 
 BRANCHE="${BRANCHE:-claude/refonte-insuffle-0x4Rz}"
@@ -10,6 +10,7 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 
 # Une version tourne déjà ? On met à jour celle-là, là où elle est : c'est à cet
 # endroit que se trouve la base des timers.
+command -v ss >/dev/null || apt-get install -y -qq iproute2 >/dev/null
 PID="$(ss -ltnp 'sport = :3000' 2>/dev/null | grep -oP 'pid=\K[0-9]+' | head -1 || true)"
 if [ -n "$PID" ]; then
   CWD="$(readlink "/proc/$PID/cwd" || true)"
@@ -50,11 +51,16 @@ else
   git clone -b "$BRANCHE" https://github.com/ylureault/Timer.git "$APP_DIR"
 fi
 
+PROPRIO="$(stat -c %U:%G "$APP_DIR")"
+
 echo "==> Installation + build (l'ancienne version reste en ligne pendant ce temps)"
 cd "$APP_DIR"
 npm run install:all
 npm run build
 test -f frontend/dist/app.html
+
+# Rend les fichiers à leur propriétaire : le backend doit pouvoir écrire sa base.
+chown -R "$PROPRIO" "$APP_DIR"
 
 echo "==> Redémarrage du backend (instance unique)"
 NOM_PM2=""
@@ -66,11 +72,15 @@ if [ -n "$NOM_PM2" ]; then
 elif [ -n "$UNITE" ] && ! echo "$UNITE" | grep -qE '^(pm2|ssh|user@|session)'; then
   systemctl restart "$UNITE"
 else
-  [ -n "$PID" ] && kill "$PID" && sleep 2
-  pm2 delete timer >/dev/null 2>&1 || true
-  PORT=3000 WS_PORT=3001 pm2 start backend/server.js --name timer --cwd "$APP_DIR/backend"
-  pm2 save >/dev/null
-  pm2 startup systemd -u root --hp /root >/dev/null 2>&1 || true
+  if [ -n "$PID" ]; then kill "$PID"; sleep 4; fi
+  # Un superviseur d'un autre utilisateur a pu le relancer aussitôt, avec le
+  # nouveau code : dans ce cas il ne faut surtout pas en démarrer un second.
+  if [ -z "$(ss -ltnH 'sport = :3000')" ]; then
+    pm2 delete timer >/dev/null 2>&1 || true
+    PORT=3000 WS_PORT=3001 pm2 start backend/server.js --name timer --cwd "$APP_DIR/backend"
+    pm2 save >/dev/null
+    pm2 startup systemd -u root --hp /root >/dev/null 2>&1 || true
+  fi
 fi
 for _ in $(seq 20); do curl -fsS http://127.0.0.1:3000/api/health 2>/dev/null && break; sleep 1; done
 echo
@@ -100,6 +110,8 @@ systemctl restart nginx
 fi
 
 echo "==> Vérification"
-curl -fsS "https://$DOMAINE/api/health" | grep -q '"version":"3.1.0"' && echo "version 3.1.0 en ligne"
+if ! curl -fsS "https://$DOMAINE/api/health" | grep -q '"version":"3.1.0"'; then
+  echo "!! Le site ne répond pas avec la version 3.1.0. Sauvegarde : /root/timer-sauvegarde-$STAMP"; exit 1
+fi
 curl -fsS "https://$DOMAINE/" | grep -o '<title>[^<]*</title>'
 echo "OK. Sauvegarde de la base : /root/timer-sauvegarde-$STAMP"
