@@ -1,0 +1,34 @@
+.gd { max-width: var(--wrap); margin: 0 auto; padding: 3rem 1.5rem 4rem; }
+.gd-tete { display: grid; grid-template-columns: 1.25fr 1fr; gap: 3rem; align-items: center; margin-bottom: 3.5rem; }
+.gd-tete picture { background: #fff; border-radius: var(--radius-lg); border: 1px solid var(--gris-bord); overflow: hidden; }
+.gd-tete img { display: block; width: 100%; height: auto; }
+.gd-fil { display: flex; gap: .5rem; font-size: .9rem; color: var(--gris-texte); margin-bottom: 1rem; }
+.gd h1 { font-size: clamp(1.9rem, 4vw, 2.9rem); font-weight: 800; line-height: 1.12; text-wrap: balance; }
+.gd-reponse { margin: 1.1rem 0 1.7rem; font-size: 1.12rem; color: var(--gris-texte); max-width: 38rem; }
+.gd h2 { font-size: clamp(1.35rem, 2.4vw, 1.75rem); text-wrap: balance; }
+
+.gd-exemple { padding: 2rem; background: #fff; border: 1px solid var(--gris-bord); border-radius: var(--radius-lg); }
+.gd-frise { display: flex; gap: 3px; height: 14px; margin: 1.1rem 0 1rem; border-radius: var(--radius-full); overflow: hidden; }
+.gd-exemple table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.gd-exemple th, .gd-exemple td { padding: .7rem .3rem; text-align: left; border-bottom: 1px solid var(--creme-3); font-weight: 500; }
+.gd-exemple td, .gd-exemple thead th { color: var(--gris-texte); }
+.gd-exemple thead th { font-size: .88rem; }
+.gd-exemple th i { display: inline-block; width: 11px; height: 11px; margin-right: .7rem; border-radius: 50%; }
+.gd-lien { display: inline-flex; align-items: center; gap: .4rem; margin-top: 1.2rem; font-weight: 600; }
+
+.gd-texte { max-width: 44rem; margin: 3.5rem auto 0; display: flex; flex-direction: column; gap: 2.4rem; }
+.gd-texte p { margin-top: .8rem; line-height: 1.7; }
+.gd-question { margin-top: 1.3rem; }
+.gd-question h3 { font-size: 1.08rem; }
+.gd-question p { margin-top: .3rem; color: var(--gris-texte); }
+
+.gd-autres { max-width: 44rem; margin: 3.5rem auto 0; padding-top: 2rem; border-top: 1px solid var(--gris-bord); }
+.gd-autres ul { list-style: none; margin-top: .6rem; }
+.gd-autres a { display: flex; justify-content: space-between; align-items: center; min-height: 52px; font-weight: 600; border-bottom: 1px solid var(--creme-3); }
+
+@media (max-width: 800px) {
+  .gd { padding: 1.8rem 1.1rem 3rem; }
+  .gd-tete { grid-template-columns: 1fr; gap: 2rem; margin-bottom: 2.2rem; }
+  .gd-exemple { padding: 1.2rem 1rem; }
+  .gd-texte { margin-top: 2.6rem; }
+}

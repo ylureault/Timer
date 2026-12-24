@@ -2,9 +2,64 @@
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- Titre, description, canonique et données structurées : src/content/seo.js,
+         injectés page par page dans scripts/prerendu.mjs -->
+    <title>Timer par INSUFFLE</title>
+    <meta name="description" content="Minuteur partagé pour ateliers, formations et réunions." />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <link rel="canonical" href="https://timer.insuffle.com/" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Timer par INSUFFLE" />
+    <meta property="og:locale" content="fr_FR" />
+    <meta property="og:url" content="https://timer.insuffle.com/" />
+    <meta property="og:title" content="Timer par INSUFFLE" />
+    <meta property="og:description" content="Minuteur partagé pour ateliers, formations et réunions." />
+    <meta property="og:image" content="https://timer.insuffle.com/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Timer par INSUFFLE, le minuteur partagé des facilitateurs" />
+    <meta name="twitter:card" content="summary_large_image" />
+
     <link rel="icon" type="image/svg+xml" href="/timer-icon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Timer Salon - Orchestrez le temps de vos ateliers</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#f6f5f0" />
+    <meta name="application-name" content="Timer INSUFFLE" />
+    <meta name="apple-mobile-web-app-title" content="Timer INSUFFLE" />
+    <!--ld-->
+
+    <!-- Google Analytics, deux propriétés, une seule bibliothèque.
+         Les adresses /edit/…, /espace/… et /create?espace=… contiennent la clé
+         qui donne accès aux timers : la mesure n'y est pas chargée du tout. Une
+         propriété peut être reliée à d'autres côté Google, qui recevraient
+         l'adresse complète malgré un masquage dans config.
+         Sur /timer et /remote, le code (public, affiché dans la salle) est retiré
+         via « set » ; une propriété reliée peut encore le recevoir. -->
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      (function () {
+        if (/^\/(edit|espace)\//.test(location.pathname) || /[?&]espace=/.test(location.search)) return;
+        var app = location.pathname.match(/^\/(timer|remote)\//);
+        var chemin = app ? '/' + app[1] : location.pathname;
+        gtag('js', new Date());
+        gtag('set', {
+          page_location: location.origin + chemin,
+          page_path: chemin,
+          page_title: app ? (app[1] === 'timer' ? 'Affichage' : 'Télécommande') : document.title,
+          page_referrer: document.referrer.replace(/[?#].*$/, '').replace(/\/(edit|espace|timer|remote)\/.+$/, '/$1')
+        });
+        gtag('config', 'G-5QRXJ6X3YC');
+        gtag('config', 'G-W57H67TD3N');
+        var s = document.createElement('script');
+        s.async = true;
+        s.src = 'https://www.googletagmanager.com/gtag/js?id=G-5QRXJ6X3YC';
+        document.head.appendChild(s);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

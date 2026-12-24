@@ -1,530 +1,219 @@
-import { useState, useEffect, useRef } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
-import { saveSessionNotes, getSessionNotes, calculateStats } from '../utils/features'
+import { useEffect, useRef, useState } from 'react'
+import { useParams } from 'react-router-dom'
+import Icone, { Marque } from '../components/Icones'
+import SessionsEditor from '../components/SessionsEditor'
+import { useToast } from '../components/Toast'
+import useHead from '../hooks/useHead'
+import { useDeroule, useTimerLive } from '../hooks/useTimerLive'
+import useVeille from '../hooks/useVeille'
+import { getSessionNotes, saveSessionNotes } from '../utils/features'
+import { bip, cloche } from '../utils/sons'
+import { formatDerive, formatDuree, formatHeure, formatTemps, insecable } from '../utils/sessions'
 import '../styles/RemoteControl.css'
 
-function RemoteControl() {
+const THEMES = [
+  ['timetimer', 'Cadran'], ['jauge', 'Plein écran'], ['luxe', 'Horloge'], ['aplat', 'Épuré'], ['aurora', 'Halo'],
+]
+const AJUSTEMENTS = [[-60, '−1 min'], [-30, '−30 s'], [30, '+30 s'], [60, '+1 min'], [300, '+5 min']]
+
+const lireSon = () => { try { return localStorage.getItem('sound_enabled') !== 'false' } catch { return true } }
+
+export default function RemoteControl() {
   const { code } = useParams()
-  const navigate = useNavigate()
-  const [state, setState] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
-  const [actionFeedback, setActionFeedback] = useState(null)
+  const { etat, restant, erreur, enLigne, envoyer } = useTimerLive(code, 'remote')
+  const { dire, noeud } = useToast()
+  const ops = useDeroule({ etat, envoyer, dire })
+  const [son, setSon] = useState(lireSon)
+  const [message, setMessage] = useState('')
   const [notes, setNotes] = useState('')
-  const [showNotes, setShowNotes] = useState(false)
-  const [stats, setStats] = useState(null)
-  const [currentTheme, setCurrentTheme] = useState(localStorage.getItem('display_theme') || 'luxe')
-  const pollingInterval = useRef(null)
-  const themeChannel = useRef(null)
+  const [barre, setBarre] = useState(false)
+  const carte = useRef(null)
+  const dialogue = useRef(null)
+  const dernierBip = useRef(null)
 
-  // Initialize BroadcastChannel for reliable cross-tab communication
-  useEffect(() => {
-    themeChannel.current = new BroadcastChannel('salon-theme-channel')
+  useHead({ titre: etat ? `${etat.timer.name} | Télécommande` : 'Télécommande | Timer par INSUFFLE' })
+  useVeille(etat?.mode === 'play')
 
-    // Listen for theme changes from other tabs
-    themeChannel.current.onmessage = (event) => {
-      if (event.data.type === 'theme-change') {
-        setCurrentTheme(event.data.theme)
-        console.log('Theme received via BroadcastChannel:', event.data.theme)
-      }
-    }
-
-    return () => {
-      if (themeChannel.current) {
-        themeChannel.current.close()
-      }
-    }
-  }, [])
-
-  const handleThemeChange = (newTheme) => {
-    console.log('Changing theme to:', newTheme)
-    setCurrentTheme(newTheme)
-    localStorage.setItem('display_theme', newTheme)
-
-    // Broadcast to all tabs/windows using BroadcastChannel
-    if (themeChannel.current) {
-      themeChannel.current.postMessage({ type: 'theme-change', theme: newTheme })
-    }
-
-    // Also trigger custom event for same-window communication (fallback)
-    window.dispatchEvent(new CustomEvent('theme-change', { detail: { theme: newTheme } }))
-
-    console.log('Theme change broadcasted:', newTheme)
-  }
-
-  const themes = [
-    { id: 'applat', name: 'Applat', desc: 'Design minimaliste', emoji: '⬜', color: '#3B82F6' },
-    { id: 'luxe', name: 'Luxe', desc: 'Timer circulaire premium', emoji: '⌚', color: '#0d9488' },
-    { id: 'neon', name: 'Néon', desc: 'Futuriste cyber', emoji: '🌐', color: '#00ffff' },
-    { id: 'aurora', name: 'Aurora', desc: 'Dégradés colorés', emoji: '🌈', color: '#ec4899' }
-  ]
-
-  const fetchState = async () => {
-    try {
-      const response = await fetch(`/api/salon/${code}/state`)
-      const data = await response.json()
-
-      if (data.success) {
-        setState(data)
-        setError(null)
-      } else {
-        setError(data.error || 'Salon non trouvé')
-      }
-      setLoading(false)
-    } catch (err) {
-      console.error('Error fetching state:', err)
-      setError('Erreur de connexion')
-      setLoading(false)
-    }
-  }
+  const pret = Boolean(etat?.current_session)
+  const idCourant = etat?.current_session?.id
+  useEffect(() => { if (idCourant) setNotes(getSessionNotes(code, idCourant)) }, [code, idCourant])
 
   useEffect(() => {
-    fetchState()
-    pollingInterval.current = setInterval(fetchState, 500) // 500ms for remote control
+    if (!son || etat?.mode !== 'play' || restant > 5 || restant < 1 || dernierBip.current === restant) return
+    dernierBip.current = restant
+    bip(restant === 1)
+  }, [restant, son, etat?.mode])
 
-    return () => {
-      if (pollingInterval.current) {
-        clearInterval(pollingInterval.current)
-      }
-    }
-  }, [code])
-
-  // Load notes when session changes
+  // La barre réduite n'apparaît que lorsque les commandes sortent de l'écran.
   useEffect(() => {
-    if (state && state.current_session) {
-      const sessionId = state.session_en_cours
-      const loadedNotes = getSessionNotes(code, sessionId)
-      setNotes(loadedNotes)
-    }
-  }, [state?.session_en_cours, code])
+    if (!pret || !carte.current) return undefined
+    const o = new IntersectionObserver(([e]) => setBarre(!e.isIntersecting && e.boundingClientRect.top < 0))
+    o.observe(carte.current)
+    return () => o.disconnect()
+  }, [pret])
 
-  // Calculate statistics
-  useEffect(() => {
-    if (state && state.sessions) {
-      const completedSessions = state.sessions.slice(0, state.session_en_cours)
-      const statsData = calculateStats(state.sessions, completedSessions)
-      setStats(statsData)
-    }
-  }, [state])
-
-  // Handle notes save
-  const handleNotesChange = (e) => {
-    const newNotes = e.target.value
-    setNotes(newNotes)
-    if (state) {
-      saveSessionNotes(code, state.session_en_cours, newNotes)
-    }
-  }
-
-  const showFeedback = (message) => {
-    setActionFeedback(message)
-    setTimeout(() => setActionFeedback(null), 1500)
-  }
-
-  const handleAction = async (action, body = {}) => {
-    try {
-      const response = await fetch(`/api/salon/${code}/timer/${action}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      })
-
-      const data = await response.json()
-
-      if (data.success) {
-        fetchState() // Immediate update
-        showFeedback('✓')
-      } else {
-        showFeedback('✗')
-      }
-    } catch (err) {
-      console.error(`Error performing ${action}:`, err)
-      showFeedback('✗')
-    }
-  }
-
-  const handleStart = () => handleAction('start')
-  const handlePause = () => handleAction('pause')
-  const handleNext = () => handleAction('next')
-  const handlePrevious = () => handleAction('previous')
-  const handleStop = () => {
-    if (confirm('Êtes-vous sûr de vouloir arrêter le cycle ?')) {
-      handleAction('stop')
-    }
-  }
-  const handleAddTime = (seconds) => handleAction('addtime', { seconds })
-
-  const formatTime = (seconds) => {
-    const mins = Math.floor(seconds / 60)
-    const secs = seconds % 60
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
-  }
-
-  if (loading) {
+  if (erreur === 'introuvable' && !etat) {
     return (
-      <div className="remote-control loading">
-        <div className="loader"></div>
-        <p>Connexion à la télécommande...</p>
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div className="remote-control error">
-        <div className="error-content">
-          <h1>😕</h1>
-          <h2>{error}</h2>
-          <button className="btn btn-primary" onClick={() => navigate('/')}>
-            Retour à l'accueil
-          </button>
+      <div className="rc rc-etat">
+        <div className="card">
+          <h1>Aucun timer avec le code {code}</h1>
+          <p>Vérifiez les six chiffres affichés à l’écran. Un timer resté inutilisé plus de sept jours est supprimé.</p>
+          <a className="btn btn-primary" href="/">Saisir un autre code</a>
         </div>
       </div>
     )
   }
-
-  if (!state || !state.current_session) {
-    return (
-      <div className="remote-control error">
-        <div className="error-content">
-          <h1>⏱️</h1>
-          <h2>Aucune session disponible</h2>
-          <p>Configurez des sessions pour ce salon</p>
-        </div>
-      </div>
-    )
+  if (!pret) {
+    return <div className="rc rc-etat"><div className="loader" /><p>{enLigne ? 'Connexion au timer…' : 'Connexion impossible, nouvel essai…'}</p></div>
   }
 
-  const { current_session, mode, temps_restant, session_en_cours, total_sessions, progress } = state
+  const { mode, session_en_cours: i, total_sessions: n, current_session: s } = etat
+  const enCours = mode === 'play'
+  const fini = mode === 'termine'
+  const depasse = !fini && restant < 0
+  const part = Math.max(0, Math.min(1, restant / etat.effective_total))
+  const derive = formatDerive(etat.derive_secondes)
+  const suivante = etat.sessions[i + 1]
 
-  const progressPercentage = Math.max(0, Math.min(100, progress * 100))
-  const isPlaying = mode === 'play'
-  const isPaused = mode === 'pause'
-  const isCompleted = mode === 'termine'
+  const agir = (chemin, corps, texte) => ops.tenter(() => envoyer('POST', chemin, corps), texte)
+  const basculer = () => agir(enCours ? 'pause' : 'start')
+  const sonner = async () => {
+    if (son) cloche()
+    const r = await envoyer('POST', 'sonner').catch(() => null)
+    if (r) dire(r.ecrans ? 'Les écrans ont sonné' : 'Aucun écran connecté')
+  }
+  const envoyerMessage = async (e) => {
+    e.preventDefault()
+    const t = message.trim()
+    if (t && await agir('message', { message: t }, 'Message affiché à l’écran')) setMessage('')
+  }
+
+  const boutonLecture = (petit) => (
+    <button type="button" className={petit ? 'rc-mini-lecture' : 'rc-lecture'} onClick={basculer} aria-label={enCours ? 'Mettre en pause' : 'Démarrer'}>
+      <Icone nom={enCours ? 'pause' : 'lire'} taille={petit ? 20 : 26} />
+      {!petit && <span>{enCours ? 'Pause' : restant === s.duree_secondes ? 'Démarrer' : 'Reprendre'}</span>}
+    </button>
+  )
 
   return (
-    <div className="remote-control" style={{ '--session-color': current_session.couleur }}>
-      {/* Feedback Toast */}
-      {actionFeedback && (
-        <div className="action-feedback">{actionFeedback}</div>
-      )}
-
-      {/* Header */}
-      <div className="remote-header">
-        <div className="salon-info">
-          <h3>Télécommande</h3>
-          <p>Code: {state.salon.code}</p>
+    <div className="rc" style={{ '--c': s.couleur }}>
+      <header className="rc-tete">
+        <Marque />
+        <div className="rc-tete-actions">
+          <button type="button" className="bouton-icone" aria-pressed={son} aria-label={son ? 'Couper les sons du téléphone' : 'Activer les sons du téléphone'} onClick={() => {
+            const v = !son
+            setSon(v)
+            try { localStorage.setItem('sound_enabled', String(v)) } catch { /* ignore */ }
+            dire(v ? 'Sons activés sur cet appareil' : 'Sons coupés sur cet appareil')
+          }}><Icone nom={son ? 'son' : 'muet'} /></button>
+          <a className="btn btn-sm btn-secondary" href={`/timer/${code}`} target="_blank" rel="noreferrer"><Icone nom="ecran" taille={17} /> Affichage</a>
         </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <button
-            className="btn-icon"
-            onClick={() => navigate(`/admin/${state.salon.code}`)}
-            title="Modifier le salon"
-          >
-            ✏️
-          </button>
-          <button className="btn-icon" onClick={() => window.location.reload()}>
-            🔄
-          </button>
-        </div>
-      </div>
+      </header>
+      {!enLigne && <p className="rc-hors-ligne" role="alert">Connexion perdue. Reprise automatique dès que le réseau revient.</p>}
 
-      {/* Current Session Display */}
-      <div className="current-session-card" style={{ borderColor: current_session.couleur }}>
-        <div className="session-header">
-          <span className="session-badge" style={{ backgroundColor: current_session.couleur }}>
-            {current_session.type === 'pause' ? '☕' : '🎯'}
-          </span>
-          <div className="session-details">
-            <h2>{current_session.nom_session}</h2>
-            <p>Session {session_en_cours + 1} / {total_sessions}</p>
-          </div>
-        </div>
+      <main className="rc-corps">
+        <div className="rc-pilote">
+          <section ref={carte} className={`card rc-carte ${depasse ? 'est-depasse' : ''}`}>
+            <div className="rc-situation">
+              <span>{etat.timer.name}</span>
+              <span className="rc-code">{code}</span>
+            </div>
+            <h1>{fini ? 'Déroulé terminé' : insecable(s.nom_session)}</h1>
+            <p className="rc-rang">
+              {fini ? `${n} session${n > 1 ? 's' : ''} animée${n > 1 ? 's' : ''}` : `Session ${i + 1} sur ${n}`}
+              {!fini && <> · {depasse ? 'temps dépassé' : enCours ? 'en cours' : 'en pause'}</>}
+            </p>
 
-        <div className="timer-circle">
-          <svg viewBox="0 0 200 200">
-            <circle
-              cx="100"
-              cy="100"
-              r="90"
-              fill="none"
-              stroke="#E5E7EB"
-              strokeWidth="12"
-            />
-            <circle
-              cx="100"
-              cy="100"
-              r="90"
-              fill="none"
-              stroke={current_session.couleur}
-              strokeWidth="12"
-              strokeLinecap="round"
-              strokeDasharray={565.48}
-              strokeDashoffset={565.48 * (1 - progress)}
-              transform="rotate(-90 100 100)"
-              style={{ transition: isPlaying ? 'stroke-dashoffset 1s linear' : 'none' }}
-            />
-          </svg>
-          <div className="timer-text">
-            <div className="timer-time">{formatTime(temps_restant)}</div>
-            <div className="timer-label">{isPlaying ? 'en cours' : isPaused ? 'en pause' : 'terminé'}</div>
-          </div>
-        </div>
-
-        <div className="progress-info">
-          <span>{Math.round(progressPercentage)}%</span>
-        </div>
-      </div>
-
-      {/* Main Controls */}
-      <div className="main-controls">
-        {!isCompleted && (
-          <button
-            className={`btn-control btn-play-pause ${isPlaying ? 'playing' : ''}`}
-            onClick={isPlaying ? handlePause : handleStart}
-            style={{ backgroundColor: current_session.couleur }}
-          >
-            {isPlaying ? (
-              <>
-                <span className="control-icon">⏸</span>
-                <span>Pause</span>
-              </>
+            {fini ? (
+              <button type="button" className="btn btn-primary btn-lg btn-block" onClick={() => agir('reset')}><Icone nom="rejouer" /> Revenir au début</button>
             ) : (
               <>
-                <span className="control-icon">▶</span>
-                <span>Démarrer</span>
+                <div className="rc-temps" role="timer">{formatTemps(restant)}</div>
+                <div className="rc-jauge" aria-hidden="true"><span style={{ transform: `scaleX(${part})` }} /></div>
+                <div className="rc-transport">
+                  <button type="button" className="rc-saut" onClick={() => agir('previous')} disabled={i === 0} aria-label="Session précédente"><Icone nom="precedent" taille={24} /></button>
+                  {boutonLecture(false)}
+                  <button type="button" className="rc-saut" onClick={() => agir('next')} aria-label={suivante ? `Session suivante : ${suivante.nom_session}` : 'Terminer le déroulé'}><Icone nom={suivante ? 'suivant' : 'coche'} taille={24} /></button>
+                </div>
+                <div className="rc-ajuster" role="group" aria-label="Ajuster le temps">
+                  {AJUSTEMENTS.map(([v, t]) => <button key={v} type="button" onClick={() => agir('addtime', { seconds: v })}>{t}</button>)}
+                </div>
+                <dl className="rc-reperes">
+                  <div><dt>Fin prévue</dt><dd>{formatHeure(etat.fin_projetee)}</dd></div>
+                  <div><dt>Sur le plan</dt><dd className={`est-${derive.etat}`}>{derive.texte}</dd></div>
+                  <div><dt>Écrans</dt><dd>{etat.viewers}</dd></div>
+                </dl>
               </>
             )}
-          </button>
-        )}
+          </section>
 
-        {isCompleted && (
-          <div className="completed-message">
-            <span className="completed-icon">✓</span>
-            <span>Toutes les sessions terminées</span>
-          </div>
-        )}
-      </div>
-
-      {/* Navigation Controls */}
-      <div className="nav-controls">
-        <button
-          className="btn-nav"
-          onClick={handlePrevious}
-          disabled={session_en_cours === 0}
-        >
-          <span className="nav-icon">◀</span>
-          <span>Précédent</span>
-        </button>
-
-        <button
-          className="btn-nav"
-          onClick={handleNext}
-          disabled={session_en_cours >= total_sessions - 1}
-        >
-          <span>Suivant</span>
-          <span className="nav-icon">▶</span>
-        </button>
-      </div>
-
-      {/* Time Adjustment Controls */}
-      {!isCompleted && (
-        <div className="time-controls">
-          <h4>Ajuster le temps</h4>
-          <div className="time-buttons">
-            <button className="btn-time" onClick={() => handleAddTime(-60)}>
-              -1 min
-            </button>
-            <button className="btn-time" onClick={() => handleAddTime(-30)}>
-              -30 sec
-            </button>
-            <button className="btn-time" onClick={() => handleAddTime(30)}>
-              +30 sec
-            </button>
-            <button className="btn-time" onClick={() => handleAddTime(60)}>
-              +1 min
-            </button>
-            <button className="btn-time" onClick={() => handleAddTime(300)}>
-              +5 min
-            </button>
-          </div>
+          <button type="button" className="rc-sonnerie" onClick={sonner}><Icone nom="cloche" /> Faire sonner la salle</button>
         </div>
-      )}
 
-      {/* Theme Selector */}
-      <div className="theme-selector-section" style={{
-        background: 'white',
-        borderRadius: '12px',
-        padding: '20px',
-        marginBottom: '20px',
-        boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-      }}>
-        <h4 style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span>🎨</span>
-          <span>Thème d'affichage</span>
-        </h4>
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(3, 1fr)',
-          gap: '12px'
-        }}>
-          {themes.map(theme => (
-            <button
-              key={theme.id}
-              onClick={() => handleThemeChange(theme.id)}
-              style={{
-                padding: '16px 12px',
-                background: currentTheme === theme.id ? 'var(--primary)' : 'var(--gray-50)',
-                color: currentTheme === theme.id ? 'white' : 'var(--gray-700)',
-                border: '2px solid',
-                borderColor: currentTheme === theme.id ? 'var(--primary)' : 'var(--gray-200)',
-                borderRadius: '12px',
-                cursor: 'pointer',
-                transition: 'all 0.2s',
-                textAlign: 'center',
-                fontSize: '0.9375rem',
-                fontWeight: '600',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '4px'
-              }}
-            >
-              <span style={{ fontSize: '2rem' }}>{theme.emoji}</span>
-              <span>{theme.name}</span>
-              <span style={{ fontSize: '0.75rem', opacity: 0.8 }}>{theme.desc}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Statistics Section */}
-      {stats && (
-        <div className="stats-section" style={{
-          background: 'white',
-          borderRadius: '12px',
-          padding: '20px',
-          marginBottom: '20px',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-        }}>
-          <h4 style={{ marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>Statistiques</span>
-            <span style={{
-              fontSize: '2rem',
-              fontWeight: '900',
-              color: 'var(--primary)'
-            }}>
-              {stats.progress_percentage}%
-            </span>
-          </h4>
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(2, 1fr)',
-            gap: '12px'
-          }}>
-            <div style={{
-              padding: '12px',
-              background: 'var(--gray-50)',
-              borderRadius: '8px'
-            }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--gray-600)', marginBottom: '4px' }}>
-                Sessions
-              </div>
-              <div style={{ fontSize: '1.5rem', fontWeight: '700', color: 'var(--gray-900)' }}>
-                {stats.completed_sessions}/{stats.total_sessions}
-              </div>
+        <div className="rc-suite">
+          <section className="card rc-bloc" aria-labelledby="t-deroule">
+            <div className="rc-bloc-tete">
+              <h2 id="t-deroule">Déroulé</h2>
+              <span>{formatDuree(etat.sessions.reduce((t, x) => t + x.duree_secondes, 0))}</span>
             </div>
-            <div style={{
-              padding: '12px',
-              background: 'var(--gray-50)',
-              borderRadius: '8px'
-            }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--gray-600)', marginBottom: '4px' }}>
-                Temps écoulé
+            <SessionsEditor compact sessions={etat.sessions} ops={ops} direct={{ index: i, mode, restant }} />
+          </section>
+
+          <section className="card rc-bloc">
+            <h2 id="t-message">Message à l’écran</h2>
+            <form className="rc-message" onSubmit={envoyerMessage}>
+              <input type="text" className="input" value={message} maxLength={200} placeholder="On reprend dans 2 minutes" aria-labelledby="t-message" onChange={(e) => setMessage(e.target.value)} />
+              <button type="submit" className="btn btn-bleu" disabled={!message.trim()}>Afficher</button>
+            </form>
+            {etat.message_actuel && (
+              <div className="rc-message-actif">
+                <Icone nom="message" taille={18} /><span>{etat.message_actuel}</span>
+                <button type="button" className="lien-discret" onClick={() => agir('message', { message: null }, 'Message retiré')}>Retirer</button>
               </div>
-              <div style={{ fontSize: '1.5rem', fontWeight: '700', color: 'var(--gray-900)' }}>
-                {stats.completed_duration_minutes}/{stats.total_duration_minutes} min
-              </div>
+            )}
+          </section>
+
+          <section className="card rc-bloc">
+            <h2>Apparence de l’écran</h2>
+            <div className="rc-themes">
+              {THEMES.map(([id, t]) => (
+                <button key={id} type="button" aria-pressed={etat.theme === id} onClick={() => agir('theme', { theme: id })}>
+                  <span className={`rc-vignette v-${id}`} aria-hidden="true" />{t}
+                </button>
+              ))}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Notes Section */}
-      <div className="notes-section" style={{
-        background: 'white',
-        borderRadius: '12px',
-        padding: '20px',
-        marginBottom: '20px',
-        boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-      }}>
-        <h4 style={{
-          marginBottom: '12px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          cursor: 'pointer'
-        }} onClick={() => setShowNotes(!showNotes)}>
-          <span>📝 Notes de session</span>
-          <span style={{ fontSize: '1.5rem' }}>{showNotes ? '▼' : '▶'}</span>
-        </h4>
-        {showNotes && (
-          <textarea
-            value={notes}
-            onChange={handleNotesChange}
-            placeholder="Prenez des notes pour cette session..."
-            style={{
-              width: '100%',
-              minHeight: '120px',
-              padding: '12px',
-              border: '2px solid var(--gray-200)',
-              borderRadius: '8px',
-              fontSize: '0.9375rem',
-              fontFamily: 'inherit',
-              resize: 'vertical'
-            }}
-          />
-        )}
-      </div>
-
-      {/* Sessions List */}
-      <div className="sessions-list-remote">
-        <h4>Toutes les sessions</h4>
-        <div className="sessions-scroll">
-          {state.sessions.map((session, idx) => (
-            <div
-              key={idx}
-              className={`session-item-remote ${idx === session_en_cours ? 'active' : ''} ${idx < session_en_cours ? 'completed' : ''}`}
-              style={{ borderLeftColor: session.couleur }}
-            >
-              <div className="session-item-number">
-                {idx < session_en_cours ? '✓' : idx + 1}
-              </div>
-              <div className="session-item-info">
-                <div className="session-item-name">{session.nom_session}</div>
-                <div className="session-item-duration">
-                  {Math.floor(session.duree_secondes / 60)} min
-                </div>
-              </div>
+            <h2 className="rc-second">À la fin d’une session</h2>
+            <div className="segments rc-mode" role="group" aria-label="À la fin d’une session">
+              <button type="button" aria-pressed={!etat.auto_mode} onClick={() => agir('auto-mode', { auto_mode: false })}>Je passe à la suite</button>
+              <button type="button" aria-pressed={etat.auto_mode} onClick={() => agir('auto-mode', { auto_mode: true })}>La suite démarre seule</button>
             </div>
-          ))}
+          </section>
+
+          <section className="card rc-bloc">
+            <h2 id="t-notes">Mes notes sur «&nbsp;{insecable(s.nom_session)}&nbsp;»</h2>
+            <textarea className="textarea" value={notes} aria-labelledby="t-notes" placeholder="Visibles sur cet appareil uniquement" onChange={(e) => { setNotes(e.target.value); saveSessionNotes(code, s.id, e.target.value) }} />
+          </section>
+
+          <button type="button" className="lien-discret rc-recommencer" onClick={() => dialogue.current.showModal()}><Icone nom="rejouer" taille={17} /> Tout reprendre depuis le début</button>
         </div>
+      </main>
+
+      <div className={`rc-mini ${barre && !fini ? 'est-visible' : ''}`} inert={barre && !fini ? undefined : ''}>
+        <strong className={depasse ? 'est-depasse' : ''}>{formatTemps(restant)}</strong>
+        <span>{s.nom_session}</span>
+        <button type="button" onClick={() => agir('addtime', { seconds: 60 })}>+1 min</button>
+        {boutonLecture(true)}
       </div>
 
-      {/* Danger Zone */}
-      <div className="danger-zone">
-        <button className="btn-stop" onClick={handleStop}>
-          ⏹ Arrêter le cycle
-        </button>
-      </div>
-
-      {/* Footer */}
-      <div className="remote-footer">
-        <a href={`/salon/${state.salon.code}`} target="_blank" rel="noopener noreferrer">
-          Voir l'affichage principal ↗
-        </a>
-      </div>
+      <dialog ref={dialogue} className="dialogue" onClick={(e) => { if (e.target === dialogue.current) dialogue.current.close() }}>
+        <h2>Tout reprendre depuis le début ?</h2>
+        <p>Le timer revient à la première session, à l’arrêt. Votre déroulé ne change pas.</p>
+        <div>
+          <button type="button" className="btn btn-secondary" onClick={() => dialogue.current.close()}>Annuler</button>
+          <button type="button" className="btn btn-bleu" onClick={() => { dialogue.current.close(); agir('reset', undefined, 'Retour au début') }}>Reprendre au début</button>
+        </div>
+      </dialog>
+      {noeud}
     </div>
   )
 }
-
-export default RemoteControl
