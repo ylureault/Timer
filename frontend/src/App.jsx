@@ -1,50 +1,47 @@
-import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
+import { Route, Routes } from 'react-router-dom'
+import { Entete, Pied } from './components/Vitrine'
+import { GUIDES } from './content/guides'
+import useHead from './hooks/useHead'
+import GuidePage from './pages/GuidePage'
 import LandingPage from './pages/LandingPage'
-import EspacePage from './pages/EspacePage'
-import CreateTimer from './pages/CreateTimer'
-import TimerDisplay from './pages/TimerDisplay'
-import RemoteControl from './pages/RemoteControl'
-import EditTimer from './pages/EditTimer'
 
-function NotFound() {
+// L'accueil et les guides sont pré-rendus ; les écrans applicatifs se chargent
+// à la demande, pour que la première visite ne télécharge que l'utile.
+const CreateTimer = lazy(() => import('./pages/CreateTimer'))
+const TimerDisplay = lazy(() => import('./pages/TimerDisplay'))
+const RemoteControl = lazy(() => import('./pages/RemoteControl'))
+const EditTimer = lazy(() => import('./pages/EditTimer'))
+const EspacePage = lazy(() => import('./pages/EspacePage'))
+
+function Introuvable() {
+  useHead({ titre: 'Page introuvable | Timer par INSUFFLE' })
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      minHeight: '100vh',
-      background: 'var(--creme)',
-      color: 'var(--navy)',
-      textAlign: 'center',
-      padding: '20px'
-    }}>
-      <h1 style={{ fontSize: '6rem', margin: '0', color: 'var(--gris)' }}>404</h1>
-      <h2 style={{ fontSize: '1.5rem', marginBottom: '8px' }}>Page introuvable</h2>
-      <p style={{ color: 'var(--gris-texte)', marginBottom: '24px' }}>
-        La page que vous cherchez n'existe pas ou a été déplacée.
-      </p>
-      <Link to="/" className="btn btn-primary btn-lg">
-        Retour à l'accueil
-      </Link>
+    <div className="lp">
+      <Entete />
+      <main id="contenu" className="lp-introuvable">
+        <h1>Cette page n’existe pas</h1>
+        <p>L’adresse a peut-être été mal recopiée. Pour rejoindre un timer, il suffit de son code à six chiffres.</p>
+        <a href="/" className="btn btn-primary btn-lg">Aller à l’accueil</a>
+      </main>
+      <Pied />
     </div>
   )
 }
 
-function App() {
+export default function App() {
   return (
-    <Router>
+    <Suspense fallback={<div className="attente"><div className="loader" /></div>}>
       <Routes>
         <Route path="/" element={<LandingPage />} />
-        <Route path="/espace/:cle" element={<EspacePage />} />
+        {GUIDES.map((g) => <Route key={g.chemin} path={g.chemin} element={<GuidePage key={g.chemin} guide={g} />} />)}
         <Route path="/create" element={<CreateTimer />} />
         <Route path="/timer/:code" element={<TimerDisplay />} />
         <Route path="/remote/:code" element={<RemoteControl />} />
         <Route path="/edit/:token" element={<EditTimer />} />
-        <Route path="*" element={<NotFound />} />
+        <Route path="/espace/:cle" element={<EspacePage />} />
+        <Route path="*" element={<Introuvable />} />
       </Routes>
-    </Router>
+    </Suspense>
   )
 }
-
-export default App

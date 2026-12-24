@@ -15,6 +15,7 @@ yarn-error.log*
 
 # Build outputs
 dist/
+dist-ssr/
 build/
 .vite/
 

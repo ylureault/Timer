@@ -8,6 +8,23 @@ APP_DIR="${APP_DIR:-/opt/timer}"
 DOMAINE="timer.insuffle.com"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
+# Une version tourne déjà ? On met à jour celle-là, là où elle est : c'est à cet
+# endroit que se trouve la base des timers.
+PID="$(ss -ltnp 'sport = :3000' 2>/dev/null | grep -oP 'pid=\K[0-9]+' | head -1 || true)"
+if [ -n "$PID" ]; then
+  CWD="$(readlink "/proc/$PID/cwd" || true)"
+  if [ -f "$CWD/../backend/server.js" ] && [ -d "$CWD/../.git" ]; then
+    APP_DIR="$(cd "$CWD/.." && pwd)"
+  elif [ -f "$CWD/backend/server.js" ] && [ -d "$CWD/.git" ]; then
+    APP_DIR="$CWD"
+  else
+    echo "!! Le port 3000 est occupé par autre chose (dossier : ${CWD:-inconnu}). Rien n'a été modifié."
+    echo "   Si c'est bien le timer (Docker, copie sans git), relancez avec APP_DIR=/son/dossier après l'avoir arrêté."
+    exit 1
+  fi
+  echo "==> Installation existante : $APP_DIR"
+fi
+
 echo "==> Prérequis (git, Node 22, outils de build, pm2)"
 apt-get update -qq
 apt-get install -y -qq git curl python3 make g++ nginx >/dev/null
@@ -19,28 +36,48 @@ command -v pm2 >/dev/null || npm install -g pm2 >/dev/null
 
 echo "==> Code (branche $BRANCHE) dans $APP_DIR"
 if [ -d "$APP_DIR/.git" ]; then
-  [ -f "$APP_DIR/backend/timer_v2.db" ] && cp "$APP_DIR/backend/timer_v2.db" "/root/timer_v2.db.$STAMP.bak"
+  git config --global --add safe.directory "$APP_DIR"
+  mkdir -p "/root/timer-sauvegarde-$STAMP"
+  cp -a "$APP_DIR"/backend/timer_v2.db* "/root/timer-sauvegarde-$STAMP/" 2>/dev/null || true
+  AVANT="$(git -C "$APP_DIR" rev-parse HEAD)"
+  if ! git -C "$APP_DIR" diff --quiet HEAD; then
+    git -C "$APP_DIR" diff HEAD > "/root/timer-sauvegarde-$STAMP/modifs-locales.patch"
+  fi
   git -C "$APP_DIR" fetch origin "$BRANCHE"
-  git -C "$APP_DIR" checkout -B "$BRANCHE" "origin/$BRANCHE"
-  git -C "$APP_DIR" reset --hard "origin/$BRANCHE"
+  git -C "$APP_DIR" checkout -f -B "$BRANCHE" FETCH_HEAD
+  echo "   $AVANT -> $(git -C "$APP_DIR" rev-parse --short HEAD)"
 else
   git clone -b "$BRANCHE" https://github.com/ylureault/Timer.git "$APP_DIR"
 fi
 
-echo "==> Installation + build"
+echo "==> Installation + build (l'ancienne version reste en ligne pendant ce temps)"
 cd "$APP_DIR"
 npm run install:all
 npm run build
-test -f frontend/dist/index.html
+test -f frontend/dist/app.html
 
-echo "==> Backend (instance unique, pm2)"
-pm2 delete timer >/dev/null 2>&1 || true
-PORT=3000 WS_PORT=3001 pm2 start backend/server.js --name timer --cwd "$APP_DIR/backend"
-pm2 save >/dev/null
-pm2 startup systemd -u root --hp /root >/dev/null 2>&1 || true
-sleep 2
-curl -fsS http://127.0.0.1:3000/api/health && echo
+echo "==> Redémarrage du backend (instance unique)"
+NOM_PM2=""
+[ -n "$PID" ] && NOM_PM2="$(pm2 jlist 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const p=JSON.parse(s.slice(s.indexOf("["))).find(p=>String(p.pid)===process.argv[1]);if(p)console.log(p.name)}catch{}})' "$PID" || true)"
+UNITE=""
+[ -n "$PID" ] && UNITE="$(grep -oP '[^/]+\.service' "/proc/$PID/cgroup" 2>/dev/null | tail -1 || true)"
+if [ -n "$NOM_PM2" ]; then
+  pm2 restart "$NOM_PM2"
+elif [ -n "$UNITE" ] && ! echo "$UNITE" | grep -qE '^(pm2|ssh|user@|session)'; then
+  systemctl restart "$UNITE"
+else
+  [ -n "$PID" ] && kill "$PID" && sleep 2
+  pm2 delete timer >/dev/null 2>&1 || true
+  PORT=3000 WS_PORT=3001 pm2 start backend/server.js --name timer --cwd "$APP_DIR/backend"
+  pm2 save >/dev/null
+  pm2 startup systemd -u root --hp /root >/dev/null 2>&1 || true
+fi
+for _ in $(seq 20); do curl -fsS http://127.0.0.1:3000/api/health 2>/dev/null && break; sleep 1; done
+echo
 
+if curl -fsS "https://$DOMAINE/api/health" >/dev/null 2>&1; then
+  echo "==> nginx : déjà bien réglé, rien à changer"
+else
 echo "==> nginx"
 mkdir -p "/root/nginx-backup-$STAMP"
 cp -a /etc/nginx/sites-enabled /etc/nginx/conf.d "/root/nginx-backup-$STAMP/" 2>/dev/null || true
@@ -60,8 +97,9 @@ cp "$APP_DIR/deploy/nginx-timer.conf" "/etc/nginx/sites-available/$DOMAINE"
 ln -sf "/etc/nginx/sites-available/$DOMAINE" "/etc/nginx/sites-enabled/$DOMAINE"
 nginx -t
 systemctl restart nginx
+fi
 
 echo "==> Vérification"
-curl -fsS "https://$DOMAINE/api/health" && echo
+curl -fsS "https://$DOMAINE/api/health" | grep -q '"version":"3.1.0"' && echo "version 3.1.0 en ligne"
 curl -fsS "https://$DOMAINE/" | grep -o '<title>[^<]*</title>'
-echo "OK — sauvegardes : /root/nginx-backup-$STAMP  /root/timer_v2.db.$STAMP.bak"
+echo "OK. Sauvegarde de la base : /root/timer-sauvegarde-$STAMP"

@@ -6,7 +6,7 @@ import { createServer } from 'http';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { existsSync } from 'fs';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomInt } from 'crypto';
 import db from './database.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -19,13 +19,19 @@ const WS_PORT = process.env.WS_PORT || 3001;
 // Middleware
 app.use(compression());
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '200kb' }));
 
 // Security headers
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // Ces adresses contiennent un secret : elles ne doivent fuiter ni par
+  // l'en-tête Referer, ni par un index de moteur de recherche.
+  const aSecret = /^\/(edit|espace)\//.test(req.path) || 'espace' in req.query;
+  res.setHeader('Referrer-Policy', aSecret ? 'no-referrer' : 'strict-origin-when-cross-origin');
+  if (/^\/(edit|espace|timer|remote|api)\//.test(req.path)) {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  }
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -39,9 +45,15 @@ if (existsSync(frontendDistPath)) {
   app.use(express.static(frontendDistPath, {
     maxAge: '7d',
     etag: true,
+    // /minuteur-atelier sert minuteur-atelier.html, sans slash final ni redirection
+    extensions: ['html'],
+    redirect: false,
     setHeaders: (res, filePath) => {
       if (filePath.endsWith('.html')) {
         res.setHeader('Cache-Control', 'no-cache');
+      } else if (/[\\/]assets[\\/]/.test(filePath)) {
+        // noms de fichiers hachés par Vite : le contenu ne change jamais
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       }
     }
   }));
@@ -51,11 +63,7 @@ if (existsSync(frontendDistPath)) {
 // UTILITY FUNCTIONS
 // ============================
 
-const generateCode = () => {
-  const p1 = Math.floor(100 + Math.random() * 900).toString();
-  const p2 = Math.floor(100 + Math.random() * 900).toString();
-  return `${p1}-${p2}`;
-};
+const generateCode = () => `${randomInt(100, 1000)}-${randomInt(100, 1000)}`;
 
 // Math.random() n'est pas cryptographiquement sûr : son état interne se
 // reconstitue à partir de quelques sorties. Or ces jetons SONT le contrôle
@@ -101,6 +109,18 @@ const calculateTimeRemaining = (timerState, currentSession) => {
 const deriveApresTransition = (deriveActuelle, restantALaTransition) =>
   Math.round((deriveActuelle || 0) - restantALaTransition);
 
+// Même calcul quand on saute à une session choisie, en avant ou en arrière :
+// la dérive bouge d'autant que l'heure de fin.
+const deriveApresSaut = (etat, sessions, cible) => {
+  const courante = sessions[etat.session_en_cours];
+  const jamaisLance = etat.mode === 'pause' && etat.session_en_cours === 0
+    && etat.temps_restant === courante?.duree_secondes;
+  if (jamaisLance || etat.mode === 'termine') return 0;
+  const somme = (de) => sessions.slice(de).reduce((t, s) => t + s.duree_secondes, 0);
+  const avant = calculateTimeRemaining(etat, courante) + somme(etat.session_en_cours + 1);
+  return Math.round((etat.derive_secondes || 0) + somme(cible) - avant);
+};
+
 // Dérive telle qu'elle doit être AFFICHÉE : on compte immédiatement le
 // dépassement en cours, sans attendre le passage à la séquence suivante.
 const deriveVive = (timerState, restantActuel) =>
@@ -124,6 +144,107 @@ const updateLastActivity = (timerId) => {
   db.prepare('UPDATE timers SET last_activity = CURRENT_TIMESTAMP WHERE id = ?').run(timerId);
 };
 
+const lireSessions = (timerId) =>
+  db.prepare('SELECT * FROM sessions WHERE timer_id = ? ORDER BY ordre, id').all(timerId);
+
+const lireEtat = (timerId) =>
+  db.prepare('SELECT * FROM timer_states WHERE timer_id = ?').get(timerId);
+
+// ============================
+// DÉROULÉ
+// ============================
+
+const MAX_SESSIONS = 100;
+const DUREE_MAX = 24 * 3600;
+
+const nettoyerNom = (nom, defaut, max = 80) =>
+  (typeof nom === 'string' ? nom.trim().slice(0, max) : '') || defaut;
+
+const nettoyerSession = (s = {}) => {
+  const duree = Math.round(Number(s.duree_secondes));
+  return {
+    id: Number.isInteger(s.id) ? s.id : null,
+    nom_session: nettoyerNom(s.nom_session, 'Session'),
+    duree_secondes: Number.isFinite(duree) && duree > 0 ? Math.min(duree, DUREE_MAX) : 300,
+    couleur: /^#[0-9a-f]{6}$/i.test(s.couleur || '') ? s.couleur : '#1f3a8b',
+    type: s.type === 'pause' ? 'pause' : 'session',
+  };
+};
+
+// Seule porte d'entrée pour modifier un déroulé (ajout, retouche, suppression,
+// déplacement, import). Le principe : on peut tout changer pendant que ça
+// tourne, la session en cours reste en cours. Elle est suivie par son id, pas
+// par sa position, qui bouge dès qu'on insère quelque chose avant elle.
+const appliquerDeroule = db.transaction((timerId, liste) => {
+  const etat = lireEtat(timerId);
+  const avant = lireSessions(timerId);
+  const connus = new Set(avant.map((s) => s.id));
+
+  const inserer = db.prepare(`
+    INSERT INTO sessions (timer_id, ordre, nom_session, duree_secondes, couleur, type)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  const modifier = db.prepare(`
+    UPDATE sessions SET ordre = ?, nom_session = ?, duree_secondes = ?, couleur = ?, type = ?
+    WHERE id = ?
+  `);
+
+  const gardes = new Set();
+  liste.forEach((brute, i) => {
+    const s = nettoyerSession(brute);
+    if (s.id !== null && connus.has(s.id) && !gardes.has(s.id)) {
+      gardes.add(s.id);
+      modifier.run(i, s.nom_session, s.duree_secondes, s.couleur, s.type, s.id);
+    } else {
+      const r = inserer.run(timerId, i, s.nom_session, s.duree_secondes, s.couleur, s.type);
+      gardes.add(Number(r.lastInsertRowid));
+    }
+  });
+  const supprimer = db.prepare('DELETE FROM sessions WHERE id = ?');
+  avant.forEach((s) => { if (!gardes.has(s.id)) supprimer.run(s.id); });
+
+  const apres = lireSessions(timerId);
+  if (!etat || apres.length === 0) return apres;
+
+  const courante = avant[etat.session_en_cours];
+  const poser = (index, restant, mode, instant) => db.prepare(`
+    UPDATE timer_states
+    SET session_en_cours = ?, temps_restant = ?, mode = ?, timestamp_dernier_update = ?
+    WHERE timer_id = ?
+  `).run(index, restant, mode, instant, timerId);
+
+  // Jamais lancé : il n'y a rien à préserver, on se cale sur la première.
+  const jamaisLance = etat.mode === 'pause' && etat.session_en_cours === 0
+    && (!courante || etat.temps_restant === courante.duree_secondes);
+  if (jamaisLance) {
+    poser(0, apres[0].duree_secondes, 'pause', Date.now());
+    return apres;
+  }
+
+  const index = courante ? apres.findIndex((s) => s.id === courante.id) : -1;
+
+  if (index === -1) {
+    // La session en cours a été supprimée : on se place sur celle qui a pris
+    // sa place, à l'arrêt, pour que l'animateur reprenne la main.
+    const cible = Math.min(etat.session_en_cours, apres.length - 1);
+    poser(cible, apres[cible].duree_secondes, 'pause', Date.now());
+  } else if (etat.mode === 'termine') {
+    // Une session ajoutée après la fin relance le déroulé sur elle.
+    if (index + 1 < apres.length) {
+      poser(index + 1, apres[index + 1].duree_secondes, 'pause', Date.now());
+    } else {
+      poser(index, 0, 'termine', Date.now());
+    }
+  } else {
+    // Allonger ou raccourcir la session en cours agit sur le temps qui reste,
+    // sans toucher au temps déjà écoulé. L'horodatage n'est pas modifié : le
+    // décompte continue sans le moindre à-coup.
+    const delta = apres[index].duree_secondes - courante.duree_secondes;
+    poser(index, etat.temps_restant + delta, etat.mode, etat.timestamp_dernier_update);
+  }
+  return apres;
+});
+
 // ============================
 // TIMER CREATION (public, no auth)
 // ============================
@@ -132,12 +253,10 @@ app.post('/api/timer/create', (req, res) => {
   try {
     const { name, sessions, auto_mode, espace_cle } = req.body;
 
-    if (!name) {
-      return res.status(400).json({ success: false, error: 'Nom du timer requis' });
-    }
+    const nom = nettoyerNom(name, 'Mon timer', 120);
 
-    if (!sessions || !Array.isArray(sessions) || sessions.length === 0) {
-      return res.status(400).json({ success: false, error: 'Au moins une session requise' });
+    if (!Array.isArray(sessions) || sessions.length === 0 || sessions.length > MAX_SESSIONS) {
+      return res.status(400).json({ success: false, error: `Entre 1 et ${MAX_SESSIONS} sessions requises` });
     }
 
     // Generate unique code (up to 100 attempts)
@@ -150,7 +269,7 @@ app.post('/api/timer/create', (req, res) => {
       attempts++;
     }
     if (attempts >= 100) {
-      return res.status(500).json({ success: false, error: 'Impossible de generer un code unique' });
+      return res.status(500).json({ success: false, error: 'Impossible de générer un code unique' });
     }
 
     const editToken = generateEditToken();
@@ -163,29 +282,14 @@ app.post('/api/timer/create', (req, res) => {
     const result = db.prepare(`
       INSERT INTO timers (name, code, edit_token, espace_id)
       VALUES (?, ?, ?, ?)
-    `).run(name, code, editToken, espace ? espace.id : null);
+    `).run(nom, code, editToken, espace ? espace.id : null);
 
     const timerId = result.lastInsertRowid;
 
-    // Insert sessions
-    const insertSession = db.prepare(`
-      INSERT INTO sessions (timer_id, ordre, nom_session, duree_secondes, couleur, type)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-
-    sessions.forEach((session, index) => {
-      insertSession.run(
-        timerId,
-        index,
-        session.nom_session || 'Session',
-        session.duree_secondes || 300,
-        session.couleur || '#6366f1',
-        session.type || 'session'
-      );
-    });
+    const enregistrees = appliquerDeroule(timerId, sessions.map((s) => ({ ...s, id: null })));
 
     // Initialize timer state
-    const firstDuration = sessions[0].duree_secondes || 300;
+    const firstDuration = enregistrees[0].duree_secondes;
     // Thème posé explicitement : le DEFAULT du schéma ne s'applique pas aux
     // bases déjà créées (CREATE TABLE IF NOT EXISTS ne modifie rien), donc en
     // production les nouveaux timers hériteraient encore de l'ancien défaut.
@@ -202,7 +306,7 @@ app.post('/api/timer/create', (req, res) => {
     });
   } catch (error) {
     console.error('Create timer error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
@@ -216,7 +320,7 @@ app.get('/api/timer/edit/:token', (req, res) => {
 
     const timer = db.prepare('SELECT * FROM timers WHERE edit_token = ?').get(token);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
 
     const sessions = db.prepare('SELECT * FROM sessions WHERE timer_id = ? ORDER BY ordre').all(timer.id);
@@ -236,66 +340,36 @@ app.get('/api/timer/edit/:token', (req, res) => {
     });
   } catch (error) {
     console.error('Get timer by edit token error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
 app.put('/api/timer/edit/:token', (req, res) => {
   try {
-    const { token } = req.params;
     const { name, sessions, auto_mode } = req.body;
-
-    const timer = db.prepare('SELECT * FROM timers WHERE edit_token = ?').get(token);
+    const timer = db.prepare('SELECT * FROM timers WHERE edit_token = ?').get(req.params.token);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
+    }
+    if (sessions !== undefined
+      && (!Array.isArray(sessions) || sessions.length === 0 || sessions.length > MAX_SESSIONS)) {
+      return res.status(400).json({ success: false, error: `Entre 1 et ${MAX_SESSIONS} sessions requises` });
     }
 
-    const updateTimer = db.transaction(() => {
-      // Update name if provided
-      if (name) {
-        db.prepare('UPDATE timers SET name = ? WHERE id = ?').run(name, timer.id);
-      }
+    if (name !== undefined) {
+      db.prepare('UPDATE timers SET name = ? WHERE id = ?')
+        .run(nettoyerNom(name, timer.name, 120), timer.id);
+    }
+    if (sessions) appliquerDeroule(timer.id, sessions);
+    if (auto_mode !== undefined) {
+      db.prepare('UPDATE timer_states SET auto_mode = ? WHERE timer_id = ?')
+        .run(auto_mode ? 1 : 0, timer.id);
+    }
 
-      // Replace sessions if provided
-      if (sessions && Array.isArray(sessions)) {
-        db.prepare('DELETE FROM sessions WHERE timer_id = ?').run(timer.id);
-
-        const insertSession = db.prepare(`
-          INSERT INTO sessions (timer_id, ordre, nom_session, duree_secondes, couleur, type)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `);
-
-        sessions.forEach((session, index) => {
-          insertSession.run(
-            timer.id,
-            index,
-            session.nom_session || 'Session',
-            session.duree_secondes || 300,
-            session.couleur || '#6366f1',
-            session.type || 'session'
-          );
-        });
-
-        // Reset timer state to first session
-        if (sessions.length > 0) {
-          db.prepare(`
-            UPDATE timer_states
-            SET session_en_cours = 0, temps_restant = ?, mode = 'pause', timestamp_dernier_update = ?, derive_secondes = 0
-            WHERE timer_id = ?
-          `).run(sessions[0].duree_secondes || 300, Date.now(), timer.id);
-        }
-      }
-
-      updateLastActivity(timer.id);
-    });
-
-    updateTimer();
-
-    broadcastTimerUpdate(timer.code);
-    res.json({ success: true });
+    repondreEtat(res, timer);
   } catch (error) {
     console.error('Update timer error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Enregistrement impossible' });
   }
 });
 
@@ -305,7 +379,7 @@ app.get('/api/timer/:code', (req, res) => {
 
     const timer = findTimerByCode(code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
 
     const sessions = db.prepare('SELECT * FROM sessions WHERE timer_id = ? ORDER BY ordre').all(timer.id);
@@ -324,7 +398,7 @@ app.get('/api/timer/:code', (req, res) => {
     });
   } catch (error) {
     console.error('Get public timer error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
@@ -332,94 +406,62 @@ app.get('/api/timer/:code', (req, res) => {
 // TIMER STATE (polling fallback)
 // ============================
 
+// Une seule fabrique d'état pour le REST, le WebSocket et les réponses aux
+// commandes : les trois écrans voient forcément la même chose.
+const construireEtat = (timer) => {
+  const etat = lireEtat(timer.id);
+  const sessions = lireSessions(timer.id);
+  const base = { timer: { code: timer.code, name: timer.name }, sessions, total_sessions: sessions.length };
+
+  if (!etat || sessions.length === 0) {
+    return { ...base, mode: 'pause', session_en_cours: 0, temps_restant: 0, restant_ms: 0 };
+  }
+
+  const courante = sessions[etat.session_en_cours] || sessions[0];
+  const restant = calculateTimeRemaining(etat, courante);
+  const total = Math.max(courante.duree_secondes, etat.temps_restant, 1);
+
+  return {
+    ...base,
+    mode: etat.mode,
+    session_en_cours: etat.session_en_cours,
+    temps_restant: restant,
+    // À la milliseconde : l'écran et le téléphone changent de seconde ensemble.
+    restant_ms: etat.mode === 'play'
+      ? etat.temps_restant * 1000 - (Date.now() - etat.timestamp_dernier_update)
+      : restant * 1000,
+    effective_total: total,
+    progress: Math.max(0, Math.min(1, 1 - restant / total)),
+    current_session: courante,
+    message_actuel: etat.message_actuel,
+    message_timestamp: etat.message_timestamp,
+    theme: etat.theme || 'timetimer',
+    auto_mode: etat.auto_mode === 1,
+    derive_secondes: deriveVive(etat, restant),
+    fin_projetee: finProjetee(etat, sessions, restant),
+    viewers: compterEcrans(timer.code),
+  };
+};
+
+// Diffuse à tous les écrans et renvoie le nouvel état à celui qui a agi.
+const repondreEtat = (res, timer, extra = {}) => {
+  updateLastActivity(timer.id);
+  broadcastTimerUpdate(timer.code);
+  res.json({ success: true, ...extra, ...construireEtat(findTimerByCode(timer.code)) });
+};
+
 app.get('/api/timer/:code/state', (req, res) => {
   try {
-    const { code } = req.params;
-
-    const timer = findTimerByCode(code);
+    const timer = findTimerByCode(req.params.code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
-
-    // Update last activity on every state poll
     updateLastActivity(timer.id);
-
-    const timerState = db.prepare('SELECT * FROM timer_states WHERE timer_id = ?').get(timer.id);
-    const sessions = db.prepare('SELECT * FROM sessions WHERE timer_id = ? ORDER BY ordre').all(timer.id);
-
-    if (!timerState || sessions.length === 0) {
-      return res.json({
-        success: true,
-        mode: 'pause',
-        session_en_cours: 0,
-        temps_restant: 0,
-        sessions,
-        timer: { code: timer.code, name: timer.name }
-      });
-    }
-
-    const currentSession = sessions[timerState.session_en_cours] || sessions[0];
-    let actualRemaining = calculateTimeRemaining(timerState, currentSession);
-
-    // Auto-advance if needed
-    if (timerState.auto_mode === 1 && timerState.mode === 'play' && actualRemaining <= 0) {
-      if (timerState.session_en_cours + 1 < sessions.length) {
-        const nextSession = sessions[timerState.session_en_cours + 1];
-        db.prepare(`
-          UPDATE timer_states
-          SET session_en_cours = ?, temps_restant = ?, mode = 'play', timestamp_dernier_update = ?
-          WHERE timer_id = ?
-        `).run(timerState.session_en_cours + 1, nextSession.duree_secondes, Date.now(), timer.id);
-
-        broadcastTimerUpdate(code);
-
-        return res.json({
-          success: true,
-          mode: 'play',
-          session_en_cours: timerState.session_en_cours + 1,
-          temps_restant: nextSession.duree_secondes,
-          current_session: nextSession,
-          sessions,
-          total_sessions: sessions.length,
-          message_actuel: timerState.message_actuel,
-          theme: timerState.theme || 'timetimer',
-          auto_mode: true,
-          timer: { code: timer.code, name: timer.name }
-        });
-      } else {
-        db.prepare(`
-          UPDATE timer_states SET mode = 'termine', temps_restant = 0 WHERE timer_id = ?
-        `).run(timer.id);
-        broadcastTimerUpdate(code);
-      }
-    }
-
-    const effectiveTotal = Math.max(currentSession?.duree_secondes || 1, timerState.temps_restant);
-    const progress = effectiveTotal > 0 ? 1 - (actualRemaining / effectiveTotal) : 0;
-
-    res.json({
-      success: true,
-      mode: timerState.mode,
-      session_en_cours: timerState.session_en_cours,
-      temps_restant: actualRemaining,
-      effective_total: effectiveTotal,
-      temps_ecoule: currentSession ? currentSession.duree_secondes - actualRemaining : 0,
-      progress: Math.max(0, Math.min(1, progress)),
-      current_session: currentSession,
-      sessions,
-      total_sessions: sessions.length,
-      message_actuel: timerState.message_actuel,
-      message_timestamp: timerState.message_timestamp,
-      theme: timerState.theme || 'timetimer',
-      auto_mode: timerState.auto_mode === 1,
-      derive_secondes: deriveVive(timerState, actualRemaining),
-      fin_projetee: finProjetee(timerState, sessions, actualRemaining),
-      viewers: timerConnections.get(code)?.size || 0,
-      timer: { code: timer.code, name: timer.name }
-    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, ...construireEtat(timer) });
   } catch (error) {
     console.error('Get state error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Lecture impossible' });
   }
 });
 
@@ -433,7 +475,7 @@ app.post('/api/timer/:code/start', (req, res) => {
 
     const timer = findTimerByCode(code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
 
     const timerState = db.prepare('SELECT * FROM timer_states WHERE timer_id = ?').get(timer.id);
@@ -443,14 +485,17 @@ app.post('/api/timer/:code/start', (req, res) => {
       return res.status(400).json({ success: false, error: 'Aucune session disponible' });
     }
 
-    if (!timerState || timerState.temps_restant === 0) {
+    // On ne repart du début que si tout est terminé. Un temps restant à zéro
+    // en pleine animation doit reprendre là où on en est.
+    if (!timerState || timerState.mode === 'termine') {
       const firstSession = sessions[0];
       db.prepare(`
         UPDATE timer_states
-        SET session_en_cours = 0, temps_restant = ?, mode = 'play', timestamp_dernier_update = ?
+        SET session_en_cours = 0, temps_restant = ?, mode = 'play', timestamp_dernier_update = ?, derive_secondes = 0
         WHERE timer_id = ?
       `).run(firstSession.duree_secondes, Date.now(), timer.id);
-    } else {
+    } else if (timerState.mode !== 'play') {
+      // Déjà lancé : réécrire l'horodatage rendrait le temps déjà écoulé.
       db.prepare(`
         UPDATE timer_states
         SET mode = 'play', timestamp_dernier_update = ?
@@ -458,12 +503,10 @@ app.post('/api/timer/:code/start', (req, res) => {
       `).run(Date.now(), timer.id);
     }
 
-    updateLastActivity(timer.id);
-    broadcastTimerUpdate(code);
-    res.json({ success: true });
+    repondreEtat(res, timer);
   } catch (error) {
     console.error('Start timer error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
@@ -473,12 +516,14 @@ app.post('/api/timer/:code/pause', (req, res) => {
 
     const timer = findTimerByCode(code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
 
     const timerState = db.prepare('SELECT * FROM timer_states WHERE timer_id = ?').get(timer.id);
     const sessions = db.prepare('SELECT * FROM sessions WHERE timer_id = ? ORDER BY ordre').all(timer.id);
     const currentSession = sessions[timerState.session_en_cours];
+
+    if (timerState.mode === 'termine') return repondreEtat(res, timer);
 
     const actualRemaining = calculateTimeRemaining(timerState, currentSession);
 
@@ -488,12 +533,10 @@ app.post('/api/timer/:code/pause', (req, res) => {
       WHERE timer_id = ?
     `).run(actualRemaining, Date.now(), timer.id);
 
-    updateLastActivity(timer.id);
-    broadcastTimerUpdate(code);
-    res.json({ success: true });
+    repondreEtat(res, timer);
   } catch (error) {
     console.error('Pause timer error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
@@ -503,7 +546,7 @@ app.post('/api/timer/:code/next', (req, res) => {
 
     const timer = findTimerByCode(code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
 
     const timerState = db.prepare('SELECT * FROM timer_states WHERE timer_id = ?').get(timer.id);
@@ -520,9 +563,7 @@ app.post('/api/timer/:code/next', (req, res) => {
         WHERE timer_id = ?
       `).run(timerState.session_en_cours + 1, nextSession.duree_secondes, Date.now(), derive, timer.id);
 
-      updateLastActivity(timer.id);
-      broadcastTimerUpdate(code);
-      res.json({ success: true });
+      repondreEtat(res, timer);
     } else {
       db.prepare(`
         UPDATE timer_states
@@ -530,13 +571,11 @@ app.post('/api/timer/:code/next', (req, res) => {
         WHERE timer_id = ?
       `).run(Date.now(), timer.id);
 
-      updateLastActivity(timer.id);
-      broadcastTimerUpdate(code);
-      res.json({ success: true, completed: true });
+      repondreEtat(res, timer, { completed: true });
     }
   } catch (error) {
     console.error('Next session error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
@@ -546,7 +585,7 @@ app.post('/api/timer/:code/previous', (req, res) => {
 
     const timer = findTimerByCode(code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
 
     const timerState = db.prepare('SELECT * FROM timer_states WHERE timer_id = ?').get(timer.id);
@@ -556,19 +595,18 @@ app.post('/api/timer/:code/previous', (req, res) => {
       const prevSession = sessions[timerState.session_en_cours - 1];
       db.prepare(`
         UPDATE timer_states
-        SET session_en_cours = ?, temps_restant = ?, mode = 'pause', timestamp_dernier_update = ?
+        SET session_en_cours = ?, temps_restant = ?, mode = 'pause', timestamp_dernier_update = ?, derive_secondes = ?
         WHERE timer_id = ?
-      `).run(timerState.session_en_cours - 1, prevSession.duree_secondes, Date.now(), timer.id);
+      `).run(timerState.session_en_cours - 1, prevSession.duree_secondes, Date.now(),
+        deriveApresSaut(timerState, sessions, timerState.session_en_cours - 1), timer.id);
 
-      updateLastActivity(timer.id);
-      broadcastTimerUpdate(code);
-      res.json({ success: true });
+      repondreEtat(res, timer);
     } else {
-      res.json({ success: false, error: 'Deja a la premiere session' });
+      res.json({ success: false, error: 'Déjà à la première session' });
     }
   } catch (error) {
     console.error('Previous session error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
@@ -578,7 +616,7 @@ app.post('/api/timer/:code/reset', (req, res) => {
 
     const timer = findTimerByCode(code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
 
     const sessions = db.prepare('SELECT * FROM sessions WHERE timer_id = ? ORDER BY ordre').all(timer.id);
@@ -589,23 +627,21 @@ app.post('/api/timer/:code/reset', (req, res) => {
       WHERE timer_id = ?
     `).run(sessions[0]?.duree_secondes || 0, Date.now(), timer.id);
 
-    updateLastActivity(timer.id);
-    broadcastTimerUpdate(code);
-    res.json({ success: true });
+    repondreEtat(res, timer);
   } catch (error) {
     console.error('Reset timer error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
 app.post('/api/timer/:code/addtime', (req, res) => {
   try {
     const { code } = req.params;
-    const { seconds } = req.body;
+    const seconds = Math.round(Number(req.body.seconds)) || 0;
 
     const timer = findTimerByCode(code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
 
     const timerState = db.prepare('SELECT * FROM timer_states WHERE timer_id = ?').get(timer.id);
@@ -613,58 +649,57 @@ app.post('/api/timer/:code/addtime', (req, res) => {
     const currentSession = sessions[timerState.session_en_cours];
 
     const actualRemaining = calculateTimeRemaining(timerState, currentSession);
+    // Ajouter du temps décale la fin d'autant : la dérive doit le dire tout de
+    // suite, sinon l'écran affiche « dans les temps » alors qu'on finira plus tard.
     // Pas de borne à 0 : depuis -2 min, ajouter 1 min doit laisser -1 min
     // de dépassement, pas remettre le compteur à zéro.
-    const newRemaining = actualRemaining + (seconds || 0);
+    const newRemaining = actualRemaining + seconds;
 
     db.prepare(`
       UPDATE timer_states
-      SET temps_restant = ?, timestamp_dernier_update = ?
+      SET temps_restant = ?, timestamp_dernier_update = ?,
+          derive_secondes = COALESCE(derive_secondes, 0) + ?
       WHERE timer_id = ?
-    `).run(newRemaining, Date.now(), timer.id);
+    `).run(newRemaining, Date.now(), seconds, timer.id);
 
-    updateLastActivity(timer.id);
-    broadcastTimerUpdate(code);
-    res.json({ success: true });
+    repondreEtat(res, timer);
   } catch (error) {
     console.error('Add time error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
 app.post('/api/timer/:code/goto', (req, res) => {
   try {
     const { code } = req.params;
-    const sessionIndex = parseInt(req.body.sessionIndex, 10);
-
-    if (!Number.isFinite(sessionIndex)) {
-      return res.status(400).json({ success: false, error: 'Index de session invalide' });
-    }
 
     const timer = findTimerByCode(code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
 
     const sessions = db.prepare('SELECT * FROM sessions WHERE timer_id = ? ORDER BY ordre').all(timer.id);
 
-    if (sessionIndex < 0 || sessionIndex >= sessions.length) {
+    const sessionIndex = req.body.sessionId !== undefined
+      ? sessions.findIndex((s) => s.id === Number(req.body.sessionId))
+      : parseInt(req.body.sessionIndex, 10);
+
+    if (!(sessionIndex >= 0 && sessionIndex < sessions.length)) {
       return res.status(400).json({ success: false, error: 'Index de session invalide' });
     }
 
     const targetSession = sessions[sessionIndex];
     db.prepare(`
       UPDATE timer_states
-      SET session_en_cours = ?, temps_restant = ?, mode = 'pause', timestamp_dernier_update = ?
+      SET session_en_cours = ?, temps_restant = ?, mode = 'pause', timestamp_dernier_update = ?, derive_secondes = ?
       WHERE timer_id = ?
-    `).run(sessionIndex, targetSession.duree_secondes, Date.now(), timer.id);
+    `).run(sessionIndex, targetSession.duree_secondes, Date.now(),
+      deriveApresSaut(lireEtat(timer.id), sessions, sessionIndex), timer.id);
 
-    updateLastActivity(timer.id);
-    broadcastTimerUpdate(code);
-    res.json({ success: true });
+    repondreEtat(res, timer);
   } catch (error) {
     console.error('Go to session error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
@@ -675,22 +710,31 @@ app.post('/api/timer/:code/message', (req, res) => {
 
     const timer = findTimerByCode(code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
 
     db.prepare(`
       UPDATE timer_states
       SET message_actuel = ?, message_timestamp = ?
       WHERE timer_id = ?
-    `).run(message?.trim() || null, message ? Date.now() : null, timer.id);
+    `).run(nettoyerNom(message, null, 200), message ? Date.now() : null, timer.id);
 
-    updateLastActivity(timer.id);
-    broadcastTimerUpdate(code);
-    res.json({ success: true });
+    repondreEtat(res, timer);
   } catch (error) {
     console.error('Message error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
+});
+
+// Fait sonner les écrans, là où le groupe se trouve, et pas seulement le
+// téléphone de l'animateur.
+app.post('/api/timer/:code/sonner', (req, res) => {
+  const timer = findTimerByCode(req.params.code);
+  if (!timer) return res.status(404).json({ success: false, error: 'Timer introuvable' });
+  for (const ws of timerConnections.get(timer.code) || []) {
+    if (!ws.estTelecommande && ws.readyState === ws.OPEN) ws.send('{"type":"sonner"}');
+  }
+  res.json({ success: true, ecrans: compterEcrans(timer.code) });
 });
 
 app.post('/api/timer/:code/theme', (req, res) => {
@@ -702,25 +746,23 @@ app.post('/api/timer/:code/theme', (req, res) => {
     if (!validThemes.includes(theme)) {
       return res.status(400).json({
         success: false,
-        error: `Theme invalide. Themes disponibles: ${validThemes.join(', ')}`,
+        error: `Thème invalide. Thèmes disponibles: ${validThemes.join(', ')}`,
       });
     }
 
     const timer = findTimerByCode(code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
 
     db.prepare(`
       UPDATE timer_states SET theme = ? WHERE timer_id = ?
     `).run(theme, timer.id);
 
-    updateLastActivity(timer.id);
-    broadcastTimerUpdate(code);
-    res.json({ success: true });
+    repondreEtat(res, timer);
   } catch (error) {
     console.error('Theme error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
@@ -731,19 +773,17 @@ app.post('/api/timer/:code/auto-mode', (req, res) => {
 
     const timer = findTimerByCode(code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
 
     db.prepare(`
       UPDATE timer_states SET auto_mode = ? WHERE timer_id = ?
     `).run(auto_mode ? 1 : 0, timer.id);
 
-    updateLastActivity(timer.id);
-    broadcastTimerUpdate(code);
-    res.json({ success: true });
+    repondreEtat(res, timer);
   } catch (error) {
     console.error('Auto mode error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
@@ -751,148 +791,77 @@ app.post('/api/timer/:code/auto-mode', (req, res) => {
 // SESSION CRUD (live management from remote control)
 // ============================
 
-app.post('/api/timer/:code/sessions', (req, res) => {
+// « 3 » désigne une position, « id-128 » une session précise. L'id est à
+// préférer : entre l'affichage de la liste et le clic, une autre télécommande a
+// pu insérer quelque chose et décaler les positions.
+const trouverIndex = (sessions, ref) => {
+  const m = /^id-(\d+)$/.exec(ref);
+  return m ? sessions.findIndex((s) => s.id === Number(m[1])) : parseInt(ref, 10);
+};
+
+const surDeroule = (action) => (req, res) => {
   try {
-    const { code } = req.params;
-    const { nom_session, duree_secondes, couleur, type } = req.body;
-
-    const timer = findTimerByCode(code);
+    const timer = findTimerByCode(req.params.code);
     if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
+      return res.status(404).json({ success: false, error: 'Timer introuvable' });
     }
-
-    const sessions = db.prepare('SELECT * FROM sessions WHERE timer_id = ? ORDER BY ordre').all(timer.id);
-    const newOrdre = sessions.length;
-
-    db.prepare(`
-      INSERT INTO sessions (timer_id, ordre, nom_session, duree_secondes, couleur, type)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(
-      timer.id,
-      newOrdre,
-      nom_session || 'Nouvelle session',
-      duree_secondes || 300,
-      couleur || '#6366f1',
-      type || 'session'
-    );
-
-    updateLastActivity(timer.id);
-    broadcastTimerUpdate(code);
-    res.json({ success: true });
-  } catch (error) {
-    console.error('Add session error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-app.put('/api/timer/:code/sessions/:index', (req, res) => {
-  try {
-    const { code } = req.params;
-    const index = parseInt(req.params.index, 10);
-    const { nom_session, duree_secondes, couleur, type } = req.body;
-
-    const timer = findTimerByCode(code);
-    if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
-    }
-
-    const sessions = db.prepare('SELECT * FROM sessions WHERE timer_id = ? ORDER BY ordre').all(timer.id);
-    if (index < 0 || index >= sessions.length) {
-      return res.status(400).json({ success: false, error: 'Index de session invalide' });
-    }
-
-    const session = sessions[index];
-    db.prepare(`
-      UPDATE sessions
-      SET nom_session = ?, duree_secondes = ?, couleur = ?, type = ?
-      WHERE id = ?
-    `).run(
-      nom_session ?? session.nom_session,
-      duree_secondes ?? session.duree_secondes,
-      couleur ?? session.couleur,
-      type ?? session.type,
-      session.id
-    );
-
-    // If editing the current session's duration while paused, update remaining time
-    const timerState = db.prepare('SELECT * FROM timer_states WHERE timer_id = ?').get(timer.id);
-    if (timerState && timerState.session_en_cours === index && timerState.mode === 'pause' && duree_secondes) {
-      db.prepare(`
-        UPDATE timer_states SET temps_restant = ?, timestamp_dernier_update = ? WHERE timer_id = ?
-      `).run(duree_secondes, Date.now(), timer.id);
-    }
-
-    updateLastActivity(timer.id);
-    broadcastTimerUpdate(code);
-    res.json({ success: true });
-  } catch (error) {
-    console.error('Update session error:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-app.delete('/api/timer/:code/sessions/:index', (req, res) => {
-  try {
-    const { code } = req.params;
-    const index = parseInt(req.params.index, 10);
-
-    const timer = findTimerByCode(code);
-    if (!timer) {
-      return res.status(404).json({ success: false, error: 'Timer non trouve' });
-    }
-
-    const sessions = db.prepare('SELECT * FROM sessions WHERE timer_id = ? ORDER BY ordre').all(timer.id);
-    if (sessions.length <= 1) {
-      return res.status(400).json({ success: false, error: 'Impossible de supprimer la derniere session' });
-    }
-    if (index < 0 || index >= sessions.length) {
-      return res.status(400).json({ success: false, error: 'Index de session invalide' });
-    }
-
-    const deleteTx = db.transaction(() => {
-      db.prepare('DELETE FROM sessions WHERE id = ?').run(sessions[index].id);
-
-      // Reindex remaining sessions
-      const remaining = db.prepare('SELECT id FROM sessions WHERE timer_id = ? ORDER BY ordre').all(timer.id);
-      remaining.forEach((s, i) => {
-        db.prepare('UPDATE sessions SET ordre = ? WHERE id = ?').run(i, s.id);
-      });
-
-      // Adjust timer state if needed
-      const timerState = db.prepare('SELECT * FROM timer_states WHERE timer_id = ?').get(timer.id);
-      if (timerState) {
-        const newSessions = db.prepare('SELECT * FROM sessions WHERE timer_id = ? ORDER BY ordre').all(timer.id);
-        let newSessionIndex = timerState.session_en_cours;
-
-        if (newSessionIndex >= newSessions.length) {
-          newSessionIndex = newSessions.length - 1;
-        }
-        if (index < timerState.session_en_cours) {
-          newSessionIndex = Math.max(0, timerState.session_en_cours - 1);
-        }
-        if (index === timerState.session_en_cours) {
-          const newCurrent = newSessions[newSessionIndex];
-          db.prepare(`
-            UPDATE timer_states
-            SET session_en_cours = ?, temps_restant = ?, mode = 'pause', timestamp_dernier_update = ?
-            WHERE timer_id = ?
-          `).run(newSessionIndex, newCurrent.duree_secondes, Date.now(), timer.id);
-        } else if (newSessionIndex !== timerState.session_en_cours) {
-          db.prepare('UPDATE timer_states SET session_en_cours = ? WHERE timer_id = ?')
-            .run(newSessionIndex, timer.id);
-        }
+    const sessions = lireSessions(timer.id);
+    let index = null;
+    if (req.params.ref !== undefined) {
+      index = trouverIndex(sessions, req.params.ref);
+      if (!(index >= 0 && index < sessions.length)) {
+        return res.status(404).json({ success: false, error: 'Cette session n’existe plus' });
       }
-    });
-
-    deleteTx();
-    updateLastActivity(timer.id);
-    broadcastTimerUpdate(code);
-    res.json({ success: true });
+    }
+    const erreur = action(timer, sessions, index, req.body || {});
+    if (erreur) return res.status(400).json({ success: false, error: erreur });
+    repondreEtat(res, timer);
   } catch (error) {
-    console.error('Delete session error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    console.error('Deroule error:', error);
+    res.status(500).json({ success: false, error: 'Modification impossible' });
   }
-});
+};
+
+// position : 'suivante' (juste après la session en cours), un index, ou la fin.
+app.post('/api/timer/:code/sessions', surDeroule((timer, sessions, _i, corps) => {
+  if (sessions.length >= MAX_SESSIONS) return `${MAX_SESSIONS} sessions maximum`;
+  let place = sessions.length;
+  if (corps.position === 'suivante') place = (lireEtat(timer.id)?.session_en_cours ?? -1) + 1;
+  else if (Number.isInteger(corps.position)) place = corps.position;
+  place = Math.max(0, Math.min(sessions.length, place));
+
+  const liste = [...sessions];
+  liste.splice(place, 0, { ...nettoyerSession(corps), id: null });
+  appliquerDeroule(timer.id, liste);
+}));
+
+app.put('/api/timer/:code/sessions/:ref', surDeroule((timer, sessions, index, corps) => {
+  const { nom_session, duree_secondes, couleur, type } = corps;
+  const liste = [...sessions];
+  const s = liste[index];
+  liste[index] = {
+    ...s,
+    nom_session: nettoyerNom(nom_session, s.nom_session),
+    duree_secondes: duree_secondes ?? s.duree_secondes,
+    couleur: couleur ?? s.couleur,
+    type: type ?? s.type,
+  };
+  appliquerDeroule(timer.id, liste);
+}));
+
+app.post('/api/timer/:code/sessions/:ref/deplacer', surDeroule((timer, sessions, index, corps) => {
+  const vers = Number(corps.vers);
+  if (!Number.isInteger(vers) || vers < 0 || vers >= sessions.length) return 'Position invalide';
+  const liste = [...sessions];
+  const [s] = liste.splice(index, 1);
+  liste.splice(vers, 0, s);
+  appliquerDeroule(timer.id, liste);
+}));
+
+app.delete('/api/timer/:code/sessions/:ref', surDeroule((timer, sessions, index) => {
+  if (sessions.length <= 1) return 'Il faut garder au moins une session';
+  appliquerDeroule(timer.id, sessions.filter((_, i) => i !== index));
+}));
 
 // ============================
 // LEGACY REDIRECT
@@ -914,7 +883,7 @@ app.post('/api/espace', (req, res) => {
     res.json({ success: true, cle, nom, id: r.lastInsertRowid });
   } catch (error) {
     console.error('Create espace error:', error);
-    res.status(500).json({ success: false, error: 'Creation impossible' });
+    res.status(500).json({ success: false, error: 'Création impossible' });
   }
 });
 
@@ -944,7 +913,7 @@ app.get('/api/espace/:cle', (req, res) => {
     });
   } catch (error) {
     console.error('Get espace error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
@@ -961,8 +930,18 @@ app.put('/api/espace/:cle', (req, res) => {
     res.json({ success: true, nom });
   } catch (error) {
     console.error('Rename espace error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
+});
+
+// Annule un retrait. Un timer déjà rangé ailleurs n'est pas déplacé : son code
+// est public, il ne doit pas suffire à le prendre dans l'espace d'un autre.
+app.put('/api/espace/:cle/timer/:code', (req, res) => {
+  const espace = trouverEspace(req.params.cle);
+  if (!espace) return res.status(404).json({ success: false, error: 'Espace introuvable' });
+  db.prepare('UPDATE timers SET espace_id = ? WHERE code = ? AND espace_id IS NULL')
+    .run(espace.id, req.params.code);
+  res.json({ success: true });
 });
 
 // Retire un timer de l'espace sans le supprimer : il reste joignable par code.
@@ -978,7 +957,7 @@ app.delete('/api/espace/:cle/timer/:code', (req, res) => {
     res.json({ success: true });
   } catch (error) {
     console.error('Detach timer error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Une erreur est survenue, réessayez' });
   }
 });
 
@@ -986,10 +965,16 @@ app.delete('/api/espace/:cle/timer/:code', (req, res) => {
 // STATISTIQUES LIVE
 // ============================
 
-// Compte les écrans actuellement connectés en WebSocket, tous timers confondus.
+// Un téléphone qui pilote n'est pas un écran : on ne compte que les affichages.
+function compterEcrans(code) {
+  let n = 0;
+  for (const ws of timerConnections.get(code) || []) if (!ws.estTelecommande) n += 1;
+  return n;
+}
+
 function countConnectedScreens() {
   let total = 0;
-  for (const set of timerConnections.values()) total += set.size;
+  for (const code of timerConnections.keys()) total += compterEcrans(code);
   return total;
 }
 
@@ -1026,16 +1011,32 @@ app.get('/api/stats/live', (req, res) => {
 // ============================
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', version: '3.0.0', timestamp: Date.now() });
+  res.json({ status: 'ok', version: '3.1.0', timestamp: Date.now() });
 });
 
 // ============================
 // SPA FALLBACK
 // ============================
 
+app.use('/api', (req, res) => {
+  res.status(404).json({ success: false, error: 'Route inconnue' });
+});
+
 if (existsSync(frontendDistPath)) {
+  // app.html : la coquille des écrans applicatifs, sans le contenu
+  // pré-rendu de l'accueil. Une adresse inconnue renvoie un vrai 404, pour ne
+  // pas offrir de fausses pages aux moteurs.
+  const coquille = ['app.html', 'index.html']
+    .map((f) => join(frontendDistPath, f)).find((f) => existsSync(f));
+  const ROUTES_APP = /^\/(create|(timer|remote|edit|espace)\/[^/]+)\/?$/;
+
   app.get('*', (req, res) => {
-    res.sendFile(join(frontendDistPath, 'index.html'));
+    res.setHeader('Cache-Control', 'no-cache');
+    if (!ROUTES_APP.test(req.path)) {
+      res.status(404);
+      res.setHeader('X-Robots-Tag', 'noindex');
+    }
+    res.sendFile(coquille);
   });
 }
 
@@ -1057,6 +1058,8 @@ wss.on('connection', (ws, req) => {
     ws.close(1008, 'Timer code required');
     return;
   }
+
+  ws.estTelecommande = url.searchParams.get('role') === 'remote';
 
   // Add to connections
   if (!timerConnections.has(timerCode)) {
@@ -1090,41 +1093,9 @@ wss.on('connection', (ws, req) => {
 
 function sendTimerState(ws, code) {
   try {
-    const timer = db.prepare('SELECT * FROM timers WHERE code = ?').get(code);
-    if (!timer) return;
-
-    const timerState = db.prepare('SELECT * FROM timer_states WHERE timer_id = ?').get(timer.id);
-    const sessions = db.prepare('SELECT * FROM sessions WHERE timer_id = ? ORDER BY ordre').all(timer.id);
-
-    if (!timerState) return;
-
-    const currentSession = sessions[timerState.session_en_cours] || sessions[0];
-    const actualRemaining = calculateTimeRemaining(timerState, currentSession);
-    const effectiveTotal = Math.max(currentSession?.duree_secondes || 1, timerState.temps_restant);
-    const progress = effectiveTotal > 0 ? 1 - (actualRemaining / effectiveTotal) : 0;
-
-    const state = {
-      type: 'state',
-      mode: timerState.mode,
-      session_en_cours: timerState.session_en_cours,
-      temps_restant: actualRemaining,
-      effective_total: effectiveTotal,
-      progress: Math.max(0, Math.min(1, progress)),
-      current_session: currentSession,
-      sessions,
-      total_sessions: sessions.length,
-      message_actuel: timerState.message_actuel,
-      theme: timerState.theme || 'timetimer',
-      auto_mode: timerState.auto_mode === 1,
-      derive_secondes: deriveVive(timerState, actualRemaining),
-      fin_projetee: finProjetee(timerState, sessions, actualRemaining),
-      viewers: timerConnections.get(code)?.size || 0,
-      timer: { code: timer.code, name: timer.name }
-    };
-
-    if (ws.readyState === ws.OPEN) {
-      ws.send(JSON.stringify(state));
-    }
+    const timer = findTimerByCode(code);
+    if (!timer || ws.readyState !== ws.OPEN) return;
+    ws.send(JSON.stringify({ type: 'state', ...construireEtat(timer) }));
   } catch (error) {
     console.error('Send state error:', error);
   }

@@ -5,7 +5,7 @@ import { dirname, join } from 'path';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-const db = new Database(join(__dirname, 'timer_v2.db'));
+const db = new Database(process.env.DB_PATH || join(__dirname, 'timer_v2.db'));
 
 // Enable foreign keys
 db.pragma('foreign_keys = ON');

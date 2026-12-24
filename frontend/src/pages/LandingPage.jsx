@@ -1,22 +1,16 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
+import Hero3D from '../components/Hero3D'
+import Icone from '../components/Icones'
+import { Entete, Pied } from '../components/Vitrine'
+import { FAQ } from '../content/faq'
+import { GUIDES } from '../content/guides'
+import { PAGES } from '../content/seo'
+import useHead from '../hooks/useHead'
 import { getMesTimers, oublierTimer, getMesEspaces, memoriserEspace } from '../utils/features'
+import { insecable } from '../utils/sessions'
 import '../styles/LandingPage.css'
 
-const WORDS = [
-  'ateliers', 'réunions', 'Codir', 'formations', 'webinaires', 'conférences',
-  'workshops', 'séminaires', 'rétrospectives', 'démos', 'daily', 'plénières',
-  'masterclass', 'cérémonies', 'brainstormings', 'soutenances',
-]
-
-const Logo = ({ size = 26 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <circle cx="12" cy="12" r="9" stroke="#d9e0f5" strokeWidth="2.5" />
-    <path d="M12 3a9 9 0 0 1 9 9" stroke="#1f3a8b" strokeWidth="2.5" strokeLinecap="round" />
-    <circle cx="12" cy="12" r="2.4" fill="#1f3a8b" />
-  </svg>
-)
+const WORDS = ['ateliers', 'réunions', 'formations', 'séminaires', 'comités', 'conférences']
 
 /* <picture> : WebP d'abord (97 % plus léger que le PNG source), PNG en
    repli. Si aucun fichier n'existe, on retombe sur le pictogramme — la page
@@ -73,18 +67,18 @@ const FEATURES = [
   {
     icon: <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />,
     illu: 't-deroule-complet',
-    alt: 'Trois personnes observent une frise de séquences avec un curseur de progression',
+    alt: 'Trois personnes observent une frise de sessions avec un curseur de progression',
     title: 'Déroulé complet',
     description:
-      'Enchaînez vos séquences et vos pauses. Le groupe voit où il en est et ce qui arrive ensuite.',
+      'Enchaînez vos sessions et vos pauses. Le groupe voit où il en est et ce qui arrive ensuite.',
   },
   {
     icon: <path d="M12 2a10 10 0 1 0 10 10h-2a8 8 0 1 1-8-8V2zm1 4h-2v7l5.25 3.15 1-1.64L13 11.8V6z" />,
     illu: 't-ajustable-en-direct',
-    alt: 'Un doigt appuie sur un bouton plus qui allonge la première séquence d’une suite',
+    alt: 'Un doigt appuie sur un bouton plus qui allonge la première session d’une suite',
     title: 'Ajustable en direct',
     description:
-      "Un débat qui s'étire ? Ajoutez du temps d'un geste, tous les écrans se recalent instantanément.",
+      'Un débat s’étire, une étape manque ? Ajoutez du temps ou une session entière : le décompte continue, les écrans suivent.',
   },
   {
     icon: <path d="M3 5h18v2H3zm0 6h18v2H3zm0 6h12v2H3z" />,
@@ -92,15 +86,15 @@ const FEATURES = [
     alt: 'Un public assis face à un grand écran affichant une horloge, chacun la voit',
     title: 'Lisible du fond de la salle',
     description:
-      'Trois affichages au choix, pensés pour rester lisibles à dix mètres comme sur un écran partagé.',
+      'Cinq affichages au choix. En plein écran, tout le fond se vide et change de couleur : on comprend sans lire.',
   },
   {
     icon: <path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z" />,
     illu: 't-sans-compte-sans-trace',
     alt: 'Un ordre du jour papier à la corbeille, remplacé par un QR code sur un téléphone',
-    title: 'Sans compte, sans trace',
+    title: 'Sans compte, sans délai',
     description:
-      'Pas d’inscription, pas de mot de passe, aucune donnée personnelle. Un lien, un code, c’est tout.',
+      'Pas d’inscription, pas de mot de passe, rien à installer. Un lien, un code à six chiffres, et c’est parti.',
   },
 ]
 
@@ -108,24 +102,24 @@ const STEPS = [
   {
     num: '1',
     title: 'Composez le déroulé',
-    desc: 'Ajoutez vos séquences et vos pauses, avec leur durée. Quelques clics suffisent.',
+    desc: 'Tapez « Tour de table 15 » et Entrée : la session est créée. Ou partez d’un modèle.',
   },
   {
     num: '2',
     title: 'Projetez le timer',
-    desc: 'Ouvrez le lien sur l’écran de la salle ou partagez-le en visio. Le QR code fait le reste.',
+    desc: 'Ouvrez l’affichage sur l’écran de la salle, ou partagez-le en visio.',
   },
   {
     num: '3',
     title: 'Pilotez depuis le mobile',
-    desc: 'Vous gardez la main : pause, temps additionnel, séquence suivante, message à l’écran.',
+    desc: 'Scannez le QR code. Pause, temps en plus, session suivante : tout est sous le pouce.',
   },
 ]
 
 const PUBLICS = [
-  'Facilitateurs & facilitatrices',
+  'Facilitateurs et facilitatrices',
   'Formateurs',
-  'Scrum masters',
+  'Managers',
   'Consultants',
   'Enseignants',
   'Organisateurs d’événements',
@@ -134,58 +128,38 @@ const PUBLICS = [
 const USECASES = [
   {
     titre: 'Atelier de co-construction',
+    lien: '/minuteur-atelier',
     illu: 't-atelier-de-co-construction',
     alt: 'Un facilitateur anime un groupe debout autour d’une table couverte de post-it, une horloge projetée derrière lui',
     texte:
-      "Une divergence qui s'emballe, une convergence bâclée : l'atelier se joue souvent sur la tenue du temps. Séquencez idéation, regroupement et vote, projetez le déroulé, et laissez le minuteur porter la contrainte à votre place. Vous n'êtes plus celui qui coupe la parole, c'est le temps affiché qui le fait.",
-    meta: '6 à 8 séquences · 2 à 3 h',
+      'Idéation qui s’emballe, vote bâclé : un atelier se joue sur la tenue du temps. Projetez le déroulé et laissez l’écran porter la contrainte à votre place. Ce n’est plus vous qui coupez la parole.',
+    meta: '6 à 8 sessions, 2 à 3 h',
   },
   {
-    titre: 'Formation et montée en compétences',
+    titre: 'Formation',
+    lien: '/minuteur-formation',
     illu: 't-formation-montee-en-competences',
-    alt: 'Le déroulé d’une journée de formation, séquences et pauses alternées du lever au coucher du soleil',
+    alt: 'Le déroulé d’une journée de formation, sessions et pauses alternées du lever au coucher du soleil',
     texte:
-      "Alternez apports, exercices et pauses sur une journée entière. Les participants voient le rythme à l'avance, savent quand la pause arrive, et reviennent à l'heure parce que l'écran l'annonce. Les durées se réajustent en direct quand un exercice prend plus que prévu.",
-    meta: 'Journée · 8 à 12 séquences',
+      'Alternez apports, exercices et pauses. Les stagiaires voient quand la pause arrive et reviennent à l’heure parce que l’écran l’annonce. Un exercice déborde ? Raccourcissez le suivant en deux gestes.',
+    meta: '8 à 12 sessions, une journée',
   },
   {
-    titre: 'Rituels agiles',
+    titre: 'Réunion et comité de direction',
+    lien: '/minuteur-reunion',
     illu: 't-rituels-agiles',
-    alt: 'Trois personnes observent une frise de séquences avec un curseur de progression',
+    alt: 'Six personnes échangent debout, en cercle, sous une grande horloge',
     texte:
-      "Daily de quinze minutes, rétrospective en cinq temps, revue de sprint minutée. Le timer partagé rend la time-box visible par toute l'équipe plutôt que gardée par le scrum master. Le dépassement s'affiche : on voit précisément de combien on déborde.",
-    meta: 'Daily 15 min · Rétro 1 h',
+      'Chaque point de l’ordre du jour a sa durée, visible de tous. Quand un sujet déborde, l’écran compte le dépassement et le groupe décide : continuer, ou passer à la suite.',
+    meta: '5 à 7 sessions, 1 à 2 h',
   },
   {
     titre: 'Pitchs, soutenances et jurys',
     illu: 't-pitchs-soutenances-jurys',
     alt: 'Un public assis face à un grand écran affichant une horloge, chacun voit le même temps',
     texte:
-      "Chaque intervenant dispose du même temps, affiché en grand et lisible du fond de la salle. Le décompte devient un arbitre neutre : plus de discussion sur qui a eu plus de temps, plus de sonnerie à déclencher à la main.",
+      'Chaque intervenant dispose du même temps, affiché en grand. Le décompte devient un arbitre neutre : plus de discussion sur qui a parlé plus longtemps.',
     meta: '5 min par passage',
-  },
-]
-
-const FAQ = [
-  {
-    q: 'Faut-il créer un compte pour utiliser le timer ?',
-    a: "Non. Aucune inscription, aucun mot de passe, aucune carte bancaire. Vous créez un timer, vous recevez un code à six chiffres et un lien d'édition secret. C'est tout.",
-  },
-  {
-    q: 'Comment les participants voient-ils le temps restant ?',
-    a: "Vous projetez l'affichage sur l'écran de la salle, ou vous partagez votre écran en visio. Un QR code permet aussi à chacun d'ouvrir le timer sur son téléphone.",
-  },
-  {
-    q: 'Puis-je modifier le déroulé pendant la séance ?',
-    a: "Oui. Depuis la télécommande, vous ajoutez ou supprimez des séquences, changez les durées et ajoutez du temps à la volée. Tous les écrans se mettent à jour immédiatement.",
-  },
-  {
-    q: 'Le timer fonctionne-t-il à distance et en hybride ?',
-    a: "Oui. La synchronisation passe par le web : tous ceux qui ouvrent le lien voient le même temps, qu'ils soient dans la salle ou connectés à distance.",
-  },
-  {
-    q: 'Combien de temps mon timer est-il conservé ?',
-    a: 'Un timer reste accessible tant qu’il est utilisé. Les timers inactifs depuis plus de sept jours sont automatiquement supprimés.',
   },
 ]
 
@@ -325,27 +299,31 @@ function LiveStat({ label, value, hero = false }) {
 }
 
 function LandingPage() {
-  const navigate = useNavigate()
+  useHead({ ...PAGES[0], indexable: true })
   const [joinCode, setJoinCode] = useState('')
   const [currentWordIndex, setCurrentWordIndex] = useState(0)
-  const [openFaq, setOpenFaq] = useState(null)
   const [joinError, setJoinError] = useState('')
   const stats = useLiveStats()
-  const [mesTimers, setMesTimers] = useState(() => getMesTimers())
-  const [mesEspaces, setMesEspaces] = useState(() => getMesEspaces())
+  const [mesTimers, setMesTimers] = useState([])
+  const [mesEspaces, setMesEspaces] = useState([])
   const [creationEspace, setCreationEspace] = useState(false)
   const revealRef = useReveal()
   const demoLeft = useDemoCountdown(750)
 
+  // Lus après l'affichage : le HTML pré-rendu ne connaît pas cet appareil.
   useEffect(() => {
+    setMesTimers(getMesTimers())
+    setMesEspaces(getMesEspaces())
+  }, [])
+
+  useEffect(() => {
+    if (prefersReducedMotion()) return undefined
     const interval = setInterval(
       () => setCurrentWordIndex((prev) => (prev + 1) % WORDS.length),
-      2200
+      2600
     )
     return () => clearInterval(interval)
   }, [])
-
-  const handleCreateTimer = () => navigate('/create')
 
   // Un espace se crée en un clic : pas de formulaire, pas de mot de passe.
   // Le lien retourné EST la clé, on le mémorise tout de suite sur l'appareil.
@@ -360,7 +338,7 @@ function LandingPage() {
       const d = await r.json()
       if (d.success) {
         memoriserEspace(d.cle, d.nom)
-        navigate(`/espace/${d.cle}`)
+        window.location.assign(`/espace/${d.cle}`)
         return
       }
     } catch {
@@ -380,7 +358,7 @@ function LandingPage() {
     const formatted = trimmed.includes('-')
       ? trimmed
       : `${digits.slice(0, 3)}-${digits.slice(3, 6)}`
-    navigate(`/timer/${formatted}`)
+    window.location.assign(`/timer/${formatted}`)
   }
 
   // Formatage à la saisie : l'utilisateur tape 6 chiffres, le tiret s'ajoute.
@@ -395,30 +373,9 @@ function LandingPage() {
 
   return (
     <div className="lp" ref={revealRef}>
-      <a className="lp-skip" href="#contenu">Aller au contenu</a>
+      <Entete />
 
-      {/* ================= NAVBAR ================= */}
-      <header className="lp-nav">
-        <div className="lp-nav-inner">
-          <a className="lp-logo" href="/">
-            <Logo />
-            <span className="lp-logo-text">
-              Timer <span className="lp-logo-sep">·</span>{' '}
-              <span className="lp-logo-brand">INSUFFLE</span>
-            </span>
-          </a>
-
-          <nav className="lp-nav-links">
-            <a href="#fonctionnalites" className="lp-nav-link">Fonctionnalités</a>
-            <a href="#deroule" className="lp-nav-link">Comment ça marche</a>
-            <a href="#faq" className="lp-nav-link">Questions</a>
-            <button className="btn btn-primary btn-sm" onClick={handleCreateTimer}>
-              Créer un timer
-            </button>
-          </nav>
-        </div>
-      </header>
-
+      <main id="contenu">
       {/* ================= HERO ================= */}
       <section className="lp-hero">
         <div className="lp-hero-bg" aria-hidden="true">
@@ -427,53 +384,29 @@ function LandingPage() {
         </div>
 
         <div className="lp-hero-grid">
-          <motion.div
-            className="lp-hero-left"
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45 }}
-          >
+          <div className="lp-hero-left">
             <span className="lp-eyebrow">Gratuit · Sans inscription</span>
 
             <h1 className="lp-hero-title">
-              Le timer partagé de vos{' '}
-              {/* Pas d'AnimatePresence ici : le mode "wait" laissait un instant
-                  sans aucun mot, et le titre se lisait tronqué. La clé suffit
-                  à rejouer l'entrée, le mot est toujours présent. */}
-              <motion.span
-                key={currentWordIndex}
-                className="lp-rotating-word"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.35, ease: [0.2, 0.7, 0.2, 1] }}
-              >
-                {WORDS[currentWordIndex]}
-              </motion.span>
+              Le minuteur partagé de&nbsp;vos{' '}
+              <span key={currentWordIndex} className="lp-rotating-word">{WORDS[currentWordIndex]}</span>
             </h1>
 
             <p className="lp-hero-desc">
-              Projetez le temps qui reste, pilotez-le depuis votre téléphone, gardez
-              le groupe dans le rythme. L’outil des facilitateurs qui tiennent
-              vraiment leur déroulé.
+              Projetez le temps qui reste, pilotez-le depuis votre téléphone,
+              ajoutez une session sans arrêter le décompte.
             </p>
 
             <div className="lp-hero-actions">
-              <button
-                className="btn btn-primary btn-xl anim-soft"
-                onClick={handleCreateTimer}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M8 5v14l11-7z" />
-                </svg>
-                Créer mon timer
-              </button>
-
+              <a className="btn btn-primary btn-xl" href="/create">
+                Créer mon timer <Icone nom="fleche" />
+              </a>
               <div className="lp-join">
                 <input
                   type="text"
                   inputMode="numeric"
                   className={`input lp-join-input ${joinError ? 'has-error' : ''}`}
-                  placeholder="XXX-XXX"
+                  placeholder="428-903"
                   maxLength={7}
                   value={joinCode}
                   onChange={handleJoinChange}
@@ -494,10 +427,6 @@ function LandingPage() {
               </p>
             )}
 
-            <p className="lp-reassurance">
-              Aucun compte · Aucune carte bancaire · Prêt en moins d’une minute
-            </p>
-
             <div className="lp-espace-accroche">
               {mesEspaces.length > 0 ? (
                 <>
@@ -510,32 +439,28 @@ function LandingPage() {
                 </>
               ) : (
                 <>
-                  <span>Plusieurs animations à suivre&nbsp;?</span>
+                  <span>Vous animez souvent&nbsp;?</span>
                   <button
                     className="lp-espace-bouton"
                     onClick={creerEspace}
                     disabled={creationEspace}
                   >
-                    {creationEspace ? 'Création…' : 'Créer un espace'}
+                    {creationEspace ? 'Création…' : 'Rangez vos timers dans un espace'}
                   </button>
                 </>
               )}
             </div>
-          </motion.div>
+          </div>
 
           {/* Mise en scène : l'écran projeté + la télécommande */}
-          <motion.div
-            className="lp-hero-right"
-            initial={{ opacity: 0, y: 26 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.15 }}
-          >
+          <div className="lp-hero-right">
+            <Hero3D>
             <div className="lp-mockup">
               {/* L'écran de la salle */}
               <div className="lp-screen">
                 <div className="lp-screen-glow" aria-hidden="true" />
                 <div className="lp-screen-head">
-                  <span className="lp-screen-step">Séquence 2 / 4</span>
+                  <span className="lp-screen-step">Session 2 sur 4</span>
                   <span className="lp-screen-name">Idéation</span>
                 </div>
 
@@ -585,14 +510,9 @@ function LandingPage() {
                 </div>
               </div>
 
-              {/* Puces flottantes */}
-              <span className="lp-chip lp-chip-sync">
-                <span className="lp-chip-dot" />
-                {stats?.ecrans_connectes ? `${stats.ecrans_connectes} écrans` : 'Écrans'} synchronisés
-              </span>
-              <span className="lp-chip lp-chip-time">+ 2 min ajoutées</span>
             </div>
-          </motion.div>
+            </Hero3D>
+          </div>
         </div>
       </section>
 
@@ -601,14 +521,14 @@ function LandingPage() {
         <div className="lp-live-inner">
           <div className="lp-live-head">
             <span className="lp-live-pulse" aria-hidden="true" />
-            <span className="lp-live-title">En ce moment même</span>
+            <h2 className="lp-live-title">En ce moment</h2>
           </div>
 
           <dl className="lp-live-stats">
             <LiveStat hero label="Timers en cours" value={stats?.timers_en_cours} />
             <LiveStat label="Écrans connectés" value={stats?.ecrans_connectes} />
             <LiveStat label="Timers créés" value={stats?.timers_total} />
-            <LiveStat label="Minutes orchestrées" value={stats?.minutes_orchestrees} />
+            <LiveStat label="Minutes animées" value={stats?.minutes_orchestrees} />
           </dl>
         </div>
       </section>
@@ -620,7 +540,7 @@ function LandingPage() {
             <h2>Reprendre un timer</h2>
             <p>
               Vos créations depuis cet appareil. Sans compte, le code est la seule
-              clé : on le garde ici pour vous.
+              clé&nbsp;: on le garde ici pour vous.
             </p>
           </header>
 
@@ -631,7 +551,7 @@ function LandingPage() {
                   <span className="lp-timer-nom">{t.name || 'Timer sans nom'}</span>
                   <span className="lp-timer-meta">
                     <code>{t.code}</code>
-                    {t.sessions_count ? ` · ${t.sessions_count} séquences` : ''}
+                    {t.sessions_count ? ` · ${t.sessions_count} sessions` : ''}
                     {t.created_at
                       ? ` · ${new Date(t.created_at).toLocaleDateString('fr-FR', {
                           day: 'numeric',
@@ -664,7 +584,7 @@ function LandingPage() {
                     aria-label={`Retirer ${t.name || t.code} de la liste`}
                     title="Retirer de la liste"
                   >
-                    ×
+                    <Icone nom="croix" taille={16} />
                   </button>
                 </div>
               </li>
@@ -678,12 +598,11 @@ function LandingPage() {
       )}
 
       {/* ================= FONCTIONNALITÉS ================= */}
-      <section className="lp-section" id="contenu">
+      <section className="lp-section">
         <header className="lp-section-head">
           <h2>Tout ce qu’il faut pour tenir le temps</h2>
           <p>
-            Pensé avec des facilitateurs, pour le moment précis où la séance
-            déborde et où il faut décider vite.
+            Pour le moment précis où la séance déborde et où il faut décider vite.
           </p>
         </header>
 
@@ -697,7 +616,7 @@ function LandingPage() {
             >
               <Illustration base={feature.illu} alt={feature.alt} icon={feature.icon} />
               <h3>{feature.title}</h3>
-              <p>{feature.description}</p>
+              <p>{insecable(feature.description)}</p>
             </article>
           ))}
         </div>
@@ -706,7 +625,7 @@ function LandingPage() {
       {/* ================= CAS D'USAGE ================= */}
       <section className="lp-section lp-section-alt has-grain" id="cas-usage">
         <header className="lp-section-head reveal">
-          <h2>Quatre situations où le temps décide de tout</h2>
+          <h2>Là où le temps décide de tout</h2>
           <p>
             Le minuteur ne fait pas l’animation à votre place. Il enlève la
             charge de surveiller la montre pendant que vous écoutez.
@@ -718,8 +637,11 @@ function LandingPage() {
             <article key={u.titre} className="lp-usecase reveal">
               <Illustration base={u.illu} alt={u.alt} className="lp-usecase-illu" />
               <h3>{u.titre}</h3>
-              <p>{u.texte}</p>
-              <span className="lp-usecase-meta">{u.meta}</span>
+              <p>{insecable(u.texte)}</p>
+              <div className="lp-usecase-pied">
+                <span className="lp-usecase-meta">{u.meta}</span>
+                {u.lien && <a href={u.lien}>Voir un déroulé type <Icone nom="fleche" taille={16} /></a>}
+              </div>
             </article>
           ))}
         </div>
@@ -729,7 +651,7 @@ function LandingPage() {
       <section className="lp-section lp-section-steps" id="deroule">
         <header className="lp-section-head">
           <h2>Trois étapes, une minute</h2>
-          <p>Pas de prise en main, pas de tutoriel. Vous ouvrez, vous animez.</p>
+          <p>Rien à apprendre. Vous ouvrez, vous animez.</p>
         </header>
 
         <ol className="lp-steps">
@@ -737,7 +659,7 @@ function LandingPage() {
             <li key={step.num} className="lp-step reveal">
               <span className="lp-step-num">{step.num}</span>
               <h3>{step.title}</h3>
-              <p>{step.desc}</p>
+              <p>{insecable(step.desc)}</p>
             </li>
           ))}
         </ol>
@@ -752,25 +674,40 @@ function LandingPage() {
               <li key={p} className="badge badge-primary">{p}</li>
             ))}
           </ul>
-          <button className="btn btn-primary btn-lg" onClick={handleCreateTimer}>
-            Créer mon premier timer
-          </button>
+          <a className="btn btn-primary btn-lg" href="/create">Créer mon premier timer</a>
         </div>
       </section>
 
+      {/* ================= GUIDES ================= */}
+      <section className="lp-section lp-section-guides" id="guides">
+        <header className="lp-section-head">
+          <h2>Des guides, avec un déroulé prêt à lancer</h2>
+        </header>
+        <ul className="lp-guides">
+          {GUIDES.map((g) => (
+            <li key={g.chemin}>
+              <a href={g.chemin}>
+                <h3>{g.menu}</h3>
+                <p>{g.description.split('. ')[0].replace(/\.$/, '')}.</p>
+                <Icone nom="fleche" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       {/* ================= FAQ ================= */}
-      <section className="lp-section" id="faq">
+      <section className="lp-section lp-section-faq" id="faq">
         <header className="lp-section-head">
           <h2>Questions fréquentes</h2>
         </header>
 
         <div className="lp-faq">
-          {FAQ.map((item, idx) => (
+          {FAQ.map((item) => (
             <details
               key={item.q}
               className="lp-faq-item reveal"
-              open={openFaq === idx}
-              onToggle={(e) => e.currentTarget.open && setOpenFaq(idx)}
+              name="faq"
             >
               <summary>{item.q}</summary>
               <p>{item.a}</p>
@@ -779,38 +716,8 @@ function LandingPage() {
         </div>
       </section>
 
-      {/* ================= FOOTER ================= */}
-      <footer className="lp-footer">
-        <div className="lp-footer-inner">
-          <div className="lp-footer-brand">
-            <div className="lp-footer-wordmark">
-              <Logo size={20} />
-              Timer <span className="lp-logo-sep">·</span>{' '}
-              <span className="lp-logo-brand">INSUFFLE</span>
-            </div>
-            <p className="lp-footer-tagline">
-              Orchestrez le temps de vos temps collectifs.
-            </p>
-          </div>
-
-          <nav className="lp-footer-links">
-            <a href="https://www.insuffle.com" target="_blank" rel="noopener noreferrer">
-              insuffle.com
-            </a>
-            <a href="https://ateliers.insuffle.com" target="_blank" rel="noopener noreferrer">
-              Méthodes d’animation
-            </a>
-            <a
-              href="https://www.linkedin.com/company/insuffle/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              LinkedIn
-            </a>
-          </nav>
-        </div>
-        <div className="lp-footer-copy">© 2026 Timer par INSUFFLE</div>
-      </footer>
+      </main>
+      <Pied />
     </div>
   )
 }

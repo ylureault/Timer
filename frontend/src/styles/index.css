@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@500;600;700;800&display=swap');
-
 * {
   margin: 0;
   padding: 0;
@@ -31,7 +29,7 @@
   --gris-bord: #d9d6cc;
 
   --font-titre: 'Poppins', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-texte: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-texte: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-timer: 'Poppins', ui-sans-serif, system-ui, sans-serif;
 
   --base: 17px;
@@ -77,7 +75,7 @@
 
   --text: var(--navy);
   --text-secondary: var(--gris-texte);
-  --text-muted: var(--gris);
+  --text-muted: #5f6a7a;
   --text-on-brand: #ffffff;
 
   --success: #16794a;
@@ -401,3 +399,30 @@ label {
   .container, .container-sm { padding: 0 1.1rem; }
   .btn-xl { padding: .85rem 1.3rem; font-size: 1rem; }
 }
+
+/* ===== Éléments partagés par les écrans applicatifs ===== */
+.marque { display: inline-flex; align-items: center; gap: .55rem; font: 700 1.02rem var(--font-titre); color: var(--navy); white-space: nowrap; }
+.marque-sep { color: var(--gris); font-weight: 400; }
+.marque strong { color: var(--bleu); font-weight: 800; }
+
+.btn-bleu { background: var(--bleu); color: #fff; }
+.btn-bleu:hover:not(:disabled) { background: var(--bleu-2); }
+.icone { flex-shrink: 0; }
+
+.bouton-icone {
+  display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;
+  border: 0; border-radius: var(--radius-full); background: none; color: var(--gris-texte); cursor: pointer;
+}
+.bouton-icone:hover { background: var(--creme-2); color: var(--navy); }
+
+.qr { display: block; border-radius: 10px; background: #fff; }
+.qr-attente { background: var(--creme-2); }
+
+.toasts { position: fixed; left: 50%; bottom: max(1.4rem, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 2000; pointer-events: none; width: max-content; max-width: calc(100vw - 2rem); }
+.toast {
+  display: flex; align-items: center; gap: 1rem; padding: .75rem 1.2rem; border-radius: var(--radius-full);
+  background: var(--navy); color: #fff; font-size: .94rem; font-weight: 500; box-shadow: var(--ombre-2);
+  pointer-events: auto; animation: floatIn .3s var(--ease) both;
+}
+.toast.est-erreur { background: var(--danger); }
+.toast button { border: 0; background: none; color: var(--jaune); font: 700 .94rem var(--font-texte); cursor: pointer; padding: .3rem 0; }

@@ -11,7 +11,11 @@ reçoit un code public `XXX-XXX` (affichage/pilotage) + un lien d'édition secre
 
 - **Frontend** : React 18 + Vite + React Router (`frontend/`). Sort un build statique dans `frontend/dist`.
 - **Backend** : Node + Express + SQLite (`better-sqlite3`) + serveur WebSocket (`ws`) (`backend/`).
-- **Routes UI** : `/` · `/create` · `/timer/:code` · `/remote/:code` · `/edit/:token`
+- **Déroulé en direct** : toute modification passe par `appliquerDeroule()` (`backend/server.js`), qui suit la session en cours par son id et ne coupe jamais le décompte. Testé par `cd backend && npm test`.
+- **Éditeur partagé** : `components/SessionsEditor.jsx` sert à la création, à `/edit`, à la télécommande et au panneau de l'écran projeté. L'état partagé vient de `hooks/useTimerLive.js`.
+- **SEO/GEO** : l'accueil et les guides (`content/guides.js`) sont pré-rendus par `scripts/prerendu.mjs`, qui écrit aussi `sitemap.xml`, `llms.txt` et `app.html` (coquille non indexée). Balises et données structurées : `content/seo.js`.
+- **Analytics** : jamais chargé sur `/edit/…`, `/espace/…` ni `/create?espace=…` (la clé est dans l'adresse).
+- **Routes UI** : `/` · `/minuteur-atelier` · `/minuteur-formation` · `/minuteur-reunion` · `/timer-visuel-en-ligne` · `/espace/:cle` · `/create` · `/timer/:code` · `/remote/:code` · `/edit/:token`
 - **Données** : SQLite `backend/timer_v2.db` (3 tables : `timers`, `sessions`, `timer_states`), créé automatiquement au 1er lancement. Nettoyage auto des timers inactifs > 7 jours (intervalle in-process, pas de cron).
 
 ## Commandes
@@ -42,6 +46,9 @@ En dev, Vite (`frontend/vite.config.js`) proxifie `/api` → `:3000` et `/ws` �
 > aussi le frontend déjà buildé. Pas besoin d'héberger le frontend ailleurs.
 
 ## Comment déployer (serveur unique)
+
+Sur le VPS, en root, pour installer comme pour mettre à jour : `bash deploy/deploy.sh`
+(sauvegarde la base, construit, redémarre, vérifie).
 
 ```bash
 # sur la machine/conteneur cible (Node 18+ ; testé en Node 22)
@@ -111,10 +118,11 @@ timer.insuffle.com {
 |-----------------|--------------|--------|-------------------------------------------------|
 | `PORT`          | runtime      | 3000   | port HTTP (API + SPA)                           |
 | `WS_PORT`       | runtime      | 3001   | port du serveur WebSocket                       |
+| `DB_PATH`       | runtime      | `backend/timer_v2.db` | fichier SQLite                   |
 | `VITE_WS_URL`   | **build**    | (auto) | force l'URL WS du client (sinon `wss://host/ws`)|
 
-Aucune clé/secret nécessaire (pas d'auth, pas d'email, pas d'API tierce hormis
-`api.qrserver.com` appelé côté navigateur pour les QR codes).
+Aucune clé/secret nécessaire. QR codes et polices sont servis localement ; seul
+Google Analytics est externe.
 
 ## Persistance (important)
 
@@ -154,12 +162,3 @@ CMD ["npm", "start"]
 4. Volume persistant pour `backend/timer_v2.db`.
 5. Tester : `GET /api/health` = ok ; créer un timer, ouvrir `/timer/:code`,
    piloter via `/remote/:code`, vérifier que le temps change en direct.
-
----
-
-## Note de maintenance
-
-`backend/package.json` liste encore des dépendances **inutilisées** depuis la
-suppression de l'auth (`bcryptjs`, `jsonwebtoken`, `nodemailer`, `nanoid`,
-`uuid`). Seules `express`, `cors`, `ws`, `better-sqlite3` sont requises. Les
-retirer accélère l'install et réduit la surface de build natif (optionnel).

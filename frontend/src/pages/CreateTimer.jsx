@@ -1,834 +1,270 @@
-import { useState, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import Icone, { Marque } from '../components/Icones'
+import QrCode from '../components/QrCode'
+import SessionsEditor from '../components/SessionsEditor'
+import { copier, useToast } from '../components/Toast'
+import useHead from '../hooks/useHead'
 import {
-  DndContext,
-  closestCenter,
-  KeyboardSensor,
-  PointerSensor,
-  useSensor,
-  useSensors,
-} from '@dnd-kit/core'
-import {
-  arrayMove,
-  SortableContext,
-  sortableKeyboardCoordinates,
-  verticalListSortingStrategy,
-  useSortable,
-} from '@dnd-kit/sortable'
-import { CSS } from '@dnd-kit/utilities'
-import {
-  SESSION_TEMPLATES,
-  exportSalonConfig,
-  importSalonConfig,
-  getMesModeles,
-  saveMonModele,
-  deleteMonModele,
+  deleteMonModele, depuisModele, exportSalonConfig, getBrouillon, getMesModeles, importSalonConfig,
+  memoriserTimer, saveBrouillon, saveMonModele, SESSION_TEMPLATES,
 } from '../utils/features'
-import '../styles/CreateSalon.css'
+import { formatDuree, formatHeure } from '../utils/sessions'
+import '../styles/Atelier.css'
 
-const SESSION_COLORS = [
-  '#3B82F6', // blue
-  '#10B981', // green
-  '#F59E0B', // amber
-  '#8B5CF6', // purple
-  '#EC4899', // pink
-  '#EF4444', // red
-  '#6366F1', // indigo
-  '#14B8A6', // teal
-  '#64748B', // slate (for pauses)
-]
-
-function SortableSession({ session, index, onEdit, onRemove }) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: session.id })
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.5 : 1,
-  }
+function Cree({ timer }) {
+  const { dire, noeud } = useToast()
+  const base = window.location.origin
+  const affichage = `${base}/timer/${timer.code}`
+  const telecommande = `${base}/remote/${timer.code}`
+  const edition = `${base}/edit/${timer.edit_token}`
+  const copierDire = async (t, message) => { await copier(t); dire(message) }
 
   return (
-    <motion.div
-      ref={setNodeRef}
-      style={style}
-      className={`session-item-modern ${isDragging ? 'dragging' : ''}`}
-      initial={{ opacity: 0, x: -12 }}
-      animate={{ opacity: 1, x: 0 }}
-      exit={{ opacity: 0, x: 12, height: 0 }}
-      transition={{ duration: 0.2, delay: index * 0.04 }}
-    >
-      <div className="session-drag-handle" {...listeners} {...attributes}>
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
-          <circle cx="7" cy="5" r="1.5" />
-          <circle cx="7" cy="10" r="1.5" />
-          <circle cx="7" cy="15" r="1.5" />
-          <circle cx="13" cy="5" r="1.5" />
-          <circle cx="13" cy="10" r="1.5" />
-          <circle cx="13" cy="15" r="1.5" />
-        </svg>
-      </div>
-
-      <div
-        className="session-color-indicator"
-        style={{ backgroundColor: session.couleur }}
-      />
-
-      <div className="session-info-modern">
-        <input
-          type="text"
-          className="session-name-modern"
-          value={session.nom_session}
-          onChange={(e) => onEdit(session.id, 'nom_session', e.target.value)}
-          placeholder="Nom de la session"
-        />
-        <div className="session-meta">
-          <span className={`badge ${session.type === 'pause' ? 'badge-pause' : 'badge-primary'}`}>
-            {session.type === 'pause' ? 'Pause' : 'Session'}
-          </span>
-        </div>
-      </div>
-
-      <div className="session-duration-modern">
-        <input
-          type="number"
-          min="1"
-          value={session.duree_minutes}
-          onChange={(e) => {
-            const v = e.target.value
-            onEdit(session.id, 'duree_minutes', v === '' ? '' : (parseInt(v, 10) || 1))
-          }}
-          onBlur={(e) => { if (e.target.value === '') onEdit(session.id, 'duree_minutes', 1) }}
-        />
-        <span>min</span>
-      </div>
-
-      <button
-        className="session-remove-btn"
-        onClick={() => onRemove(session.id)}
-        type="button"
-        title="Supprimer cette session"
-      >
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor">
-          <path d="M6 6l8 8M14 6l-8 8" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-      </button>
-    </motion.div>
-  )
-}
-
-function CreateTimer() {
-  const navigate = useNavigate()
-  const fileInputRef = useRef(null)
-
-  const [timerName, setTimerName] = useState('')
-  const [mesModeles, setMesModeles] = useState(() => getMesModeles())
-  const [modeleEnregistre, setModeleEnregistre] = useState(null)
-  // Enchaînement des séquences : automatique ou piloté à la main
-  const [autoMode, setAutoMode] = useState(false)
-  // Créé depuis un espace : le timer y sera rangé automatiquement.
-  const espaceCle = new URLSearchParams(window.location.search).get('espace')
-  const [sessions, setSessions] = useState([
-    {
-      id: Date.now(),
-      nom_session: 'Session 1',
-      duree_minutes: 5,
-      couleur: '#3B82F6',
-      type: 'session',
-    },
-  ])
-  const [showAddSession, setShowAddSession] = useState(false)
-  const [newSession, setNewSession] = useState({
-    nom_session: '',
-    duree_minutes: 5,
-    couleur: '#3B82F6',
-    type: 'session',
-  })
-  const [isCreating, setIsCreating] = useState(false)
-  const [createdTimer, setCreatedTimer] = useState(null)
-  const [copyFeedback, setCopyFeedback] = useState('')
-
-  const sensors = useSensors(
-    useSensor(PointerSensor),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    })
-  )
-
-  // ---- Template loader ----
-  const loadTemplate = (templateKey) => {
-    const template = SESSION_TEMPLATES[templateKey]
-    if (!template) return
-    setTimerName(template.name)
-    setSessions(
-      template.sessions.map((s, idx) => ({
-        ...s,
-        id: Date.now() + idx,
-      }))
-    )
-  }
-
-  // ---- Mes déroulés (enregistrés sur l'appareil) ----
-  const chargerMonModele = (modele) => {
-    setTimerName(modele.nom)
-    setSessions(modele.sessions.map((s, idx) => ({ ...s, id: Date.now() + idx })))
-  }
-
-  const enregistrerMonModele = () => {
-    const nom = (timerName || '').trim() || 'Déroulé sans titre'
-    if (saveMonModele(nom, sessions)) {
-      setMesModeles(getMesModeles())
-      setModeleEnregistre(nom)
-      setTimeout(() => setModeleEnregistre(null), 2600)
-    }
-  }
-
-  const supprimerMonModele = (id) => {
-    deleteMonModele(id)
-    setMesModeles(getMesModeles())
-  }
-
-  // ---- Export / Import ----
-  const handleExport = () => {
-    if (sessions.length > 0) {
-      exportSalonConfig(timerName || 'Mon Timer', sessions)
-    } else {
-      alert('Aucune session à exporter')
-    }
-  }
-
-  const handleImport = async (e) => {
-    const file = e.target.files[0]
-    if (!file) return
-    try {
-      const config = await importSalonConfig(file)
-      setTimerName(config.name || 'Mon Timer')
-      setSessions(
-        config.sessions.map((s, idx) => ({
-          ...s,
-          id: Date.now() + idx,
-        }))
-      )
-    } catch (error) {
-      alert("Erreur lors de l'import : " + error.message)
-    }
-    if (fileInputRef.current) fileInputRef.current.value = ''
-  }
-
-  // ---- Session CRUD ----
-  const handleAddSession = () => {
-    if (!newSession.nom_session.trim()) return
-    const colorIndex = sessions.length % SESSION_COLORS.length
-    setSessions([
-      ...sessions,
-      {
-        ...newSession,
-        id: Date.now(),
-        couleur: newSession.couleur || SESSION_COLORS[colorIndex],
-      },
-    ])
-    setNewSession({
-      nom_session: '',
-      duree_minutes: 5,
-      couleur: SESSION_COLORS[(colorIndex + 1) % SESSION_COLORS.length],
-      type: 'session',
-    })
-    setShowAddSession(false)
-  }
-
-  const handleEditSession = (id, field, value) => {
-    setSessions(
-      sessions.map((s) =>
-        s.id === id ? { ...s, [field]: value } : s
-      )
-    )
-  }
-
-  const handleRemoveSession = (id) => {
-    setSessions(sessions.filter((s) => s.id !== id))
-  }
-
-  // ---- Drag & Drop ----
-  const handleDragEnd = (event) => {
-    const { active, over } = event
-    if (!over || active.id === over.id) return
-    setSessions((items) => {
-      const oldIndex = items.findIndex((item) => item.id === active.id)
-      const newIndex = items.findIndex((item) => item.id === over.id)
-      return arrayMove(items, oldIndex, newIndex)
-    })
-  }
-
-  // ---- Create timer ----
-  const handleCreateTimer = async () => {
-    if (sessions.length === 0) {
-      alert('Veuillez ajouter au moins une session')
-      return
-    }
-    setIsCreating(true)
-    try {
-      const response = await fetch('/api/timer/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: timerName || 'Mon Timer',
-          auto_mode: autoMode,
-          espace_cle: espaceCle || undefined,
-          sessions: sessions.map((s) => ({
-            nom_session: s.nom_session,
-            duree_secondes: (parseInt(s.duree_minutes, 10) || 1) * 60,
-            couleur: s.couleur,
-            type: s.type,
-          })),
-        }),
-      })
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
-      }
-      const data = await response.json()
-      if (!data.success || !data.code) {
-        throw new Error(data.error || 'Échec de la création du timer')
-      }
-      saveToHistory(data)
-      setCreatedTimer(data)
-    } catch (error) {
-      console.error('Error creating timer:', error)
-      alert(`Erreur lors de la création du timer : ${error.message}`)
-      setIsCreating(false)
-    }
-  }
-
-  // ---- History ----
-  const saveToHistory = (timer) => {
-    try {
-      const history = JSON.parse(localStorage.getItem('timer_history') || '[]')
-      history.unshift({
-        code: timer.code,
-        edit_token: timer.edit_token,
-        name: timerName || 'Mon Timer',
-        created_at: new Date().toISOString(),
-        sessions_count: sessions.length,
-      })
-      localStorage.setItem('timer_history', JSON.stringify(history.slice(0, 10)))
-    } catch (e) {
-      console.error('Failed to save history:', e)
-    }
-  }
-
-  // ---- Clipboard ----
-  const copyToClipboard = async (text, label) => {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopyFeedback(label)
-      setTimeout(() => setCopyFeedback(''), 2000)
-    } catch {
-      // Fallback for older browsers
-      const textarea = document.createElement('textarea')
-      textarea.value = text
-      document.body.appendChild(textarea)
-      textarea.select()
-      document.execCommand('copy')
-      document.body.removeChild(textarea)
-      setCopyFeedback(label)
-      setTimeout(() => setCopyFeedback(''), 2000)
-    }
-  }
-
-  // ---- Computed ----
-  const totalMinutes = sessions.reduce((acc, s) => acc + (parseInt(s.duree_minutes, 10) || 0), 0)
-
-  // ================================================================
-  // SUCCESS SCREEN
-  // ================================================================
-  if (createdTimer) {
-    const baseUrl = window.location.origin
-    const displayUrl = `${baseUrl}/timer/${createdTimer.code}`
-    const remoteUrl = `${baseUrl}/remote/${createdTimer.code}`
-    const editUrl = `${baseUrl}/edit/${createdTimer.edit_token}`
-    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(displayUrl)}`
-
-    return (
-      <div className="create-salon-modern">
-        <div className="container-sm">
-          <motion.div
-            className="success-modal-modern"
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35 }}
-          >
-            <div className="success-icon-modern">
-              <svg width="56" height="56" viewBox="0 0 64 64" fill="none">
-                <circle cx="32" cy="32" r="32" fill="var(--success)" />
-                <motion.path
-                  d="M20 32l8 8 16-16"
-                  stroke="white"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  initial={{ pathLength: 0 }}
-                  animate={{ pathLength: 1 }}
-                  transition={{ duration: 0.4, delay: 0.2 }}
-                />
-              </svg>
-            </div>
-
-            <h1>Timer créé avec succès !</h1>
-            <p className="success-subtitle">Votre timer est prêt à être utilisé</p>
-
-            {copyFeedback && (
-              <motion.div
-                className="copy-toast"
-                initial={{ opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-              >
-                {copyFeedback} copié !
-              </motion.div>
-            )}
-
-            <div className="salon-urls">
-              {/* Timer code */}
-              <div className="url-block">
-                <label>Code du timer</label>
-                <div className="code-display-modern">{createdTimer.code}</div>
-              </div>
-
-              {/* QR Code */}
-              <div className="url-block">
-                <label>QR Code pour rejoindre</label>
-                <div className="qr-container">
-                  <img
-                    src={qrUrl}
-                    alt="QR Code"
-                    style={{ width: '200px', height: '200px' }}
-                  />
-                </div>
-              </div>
-
-              {/* Display URL */}
-              <div className="url-block">
-                <label>URL d'affichage (à projeter)</label>
-                <div className="url-display-modern">
-                  <span>{displayUrl}</span>
-                  <button
-                    className="btn-copy"
-                    onClick={() => copyToClipboard(displayUrl, 'URL affichage')}
-                  >
-                    Copier
-                  </button>
-                </div>
-              </div>
-
-              {/* Remote URL */}
-              <div className="url-block">
-                <label>URL de la télécommande</label>
-                <div className="url-display-modern">
-                  <span>{remoteUrl}</span>
-                  <button
-                    className="btn-copy"
-                    onClick={() => copyToClipboard(remoteUrl, 'URL télécommande')}
-                  >
-                    Copier
-                  </button>
-                </div>
-              </div>
-
-              {/* Edit URL */}
-              <div className="url-block">
-                <label>Lien de modification</label>
-                <div className="url-display-modern is-warning">
-                  <span>{editUrl}</span>
-                  <button
-                    className="btn-copy"
-                    onClick={() => copyToClipboard(editUrl, 'Lien modification')}
-                  >
-                    Copier
-                  </button>
-                </div>
-                <p className="edit-warning">
-                  Conservez ce lien, c'est le seul moyen de modifier votre timer.
-                </p>
-              </div>
-            </div>
-
-            <div className="success-actions-modern">
-              <button
-                className="btn btn-primary btn-lg"
-                onClick={() => window.open(`/timer/${createdTimer.code}`, '_blank')}
-              >
-                Voir l'affichage
-              </button>
-              <button
-                className="btn btn-secondary btn-lg"
-                onClick={() => window.open(`/remote/${createdTimer.code}`, '_blank')}
-              >
-                Ouvrir la télécommande
-              </button>
-            </div>
-
-            <div className="insuffle-footer">
-              <p>
-                Timer par <span className="insuffle-mark">INSUFFLE</span>
-              </p>
-            </div>
-          </motion.div>
-        </div>
-      </div>
-    )
-  }
-
-  // ================================================================
-  // CREATION FORM
-  // ================================================================
-  return (
-    <div className="create-salon-modern">
-      <div className="container-sm">
-        <div className="create-header-modern">
-          <button className="btn btn-ghost" onClick={() => navigate('/')}>
-            ← Retour
-          </button>
+    <div className="at">
+      <header className="at-tete"><Marque /></header>
+      <main className="at-cree">
+        <div className="at-cree-titre">
+          <span className="at-cree-coche"><Icone nom="coche" taille={30} /></span>
+          <h1>Votre timer est prêt</h1>
+          <p>{timer.name}</p>
         </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35 }}
-          className="create-content-modern"
-        >
-          <div className="create-title-section">
-            <h1>Créer un nouveau timer</h1>
-            <p>Configurez vos sessions et partagez votre timer</p>
+        <div className="at-cree-duo">
+          <section className="card at-cree-carte">
+            <h2>1. Projetez</h2>
+            <p>Sur l’écran de la salle, ou en partage d’écran.</p>
+            <div className="at-code" aria-label={`Code du timer ${timer.code}`}>{timer.code}</div>
+            <p className="at-aide">Les participants peuvent aussi taper ce code sur {window.location.host}.</p>
+            <a className="btn btn-primary btn-lg btn-block" href={affichage} target="_blank" rel="noreferrer">
+              <Icone nom="ecran" /> Ouvrir l’affichage
+            </a>
+            <button type="button" className="lien-discret" onClick={() => copierDire(affichage, 'Lien d’affichage copié')}>Copier le lien</button>
+          </section>
+          <section className="card at-cree-carte">
+            <h2>2. Pilotez</h2>
+            <p>Scannez avec votre téléphone.</p>
+            <QrCode url={telecommande} alt="QR code de la télécommande" taille={148} />
+            <a className="btn btn-secondary btn-lg btn-block" href={telecommande} target="_blank" rel="noreferrer">
+              <Icone nom="telephone" /> Piloter depuis cet appareil
+            </a>
+            <button type="button" className="lien-discret" onClick={() => copierDire(telecommande, 'Lien de la télécommande copié')}>Copier le lien</button>
+          </section>
+        </div>
+
+        <section className="at-cree-edition">
+          <Icone nom="cle" />
+          <div>
+            <strong>Gardez votre lien de modification</strong>
+            <p>Il ouvre l’éditeur complet du déroulé. Cet appareil le retient aussi, sur la page d’accueil.</p>
           </div>
-
-          <div className="create-card-modern">
-            {/* ---- Templates & Import/Export ---- */}
-            <div className="form-section-modern">
-              <div className="section-header-create">
-                <div>
-                  <h2>Démarrage rapide</h2>
-                  <p className="section-subtitle">
-                    Choisissez un modèle ou importez une configuration
-                  </p>
-                </div>
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <button className="btn btn-secondary btn-sm" onClick={handleExport} type="button">
-                    Exporter
-                  </button>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => fileInputRef.current?.click()}
-                    type="button"
-                  >
-                    Importer
-                  </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".json"
-                    onChange={handleImport}
-                    style={{ display: 'none' }}
-                  />
-                </div>
-              </div>
-
-              <div className="templates-grid">
-                {Object.entries(SESSION_TEMPLATES).map(([key, template]) => (
-                  <motion.button
-                    key={key}
-                    className="template-card"
-                    onClick={() => loadTemplate(key)}
-                    type="button"
-                    whileHover={{ y: -2 }}
-                    whileTap={{ scale: 0.98 }}
-                  >
-                    <div className="template-card-name">{template.name}</div>
-                    <div className="template-card-meta">
-                      {template.sessions.length} session{template.sessions.length > 1 ? 's' : ''} ·{' '}
-                      {template.sessions.reduce((a, s) => a + s.duree_minutes, 0)} min
-                    </div>
-                  </motion.button>
-                ))}
-              </div>
-
-              {/* ---- Mes déroulés, gardés sur cet appareil ---- */}
-              {mesModeles.length > 0 && (
-                <div className="mes-modeles">
-                  <div className="mes-modeles-head">
-                    <h3>Mes déroulés</h3>
-                    <span className="mes-modeles-note">Gardés sur cet appareil</span>
-                  </div>
-                  <div className="templates-grid">
-                    {mesModeles.map((m) => (
-                      <div key={m.id} className="template-card template-card-mine">
-                        <button
-                          type="button"
-                          className="template-card-open"
-                          onClick={() => chargerMonModele(m)}
-                        >
-                          <span className="template-card-name">{m.nom}</span>
-                          <span className="template-card-meta">
-                            {m.sessions.length} séquence{m.sessions.length > 1 ? 's' : ''} ·{' '}
-                            {m.sessions.reduce((a, x) => a + (parseInt(x.duree_minutes, 10) || 0), 0)} min
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          className="template-card-del"
-                          onClick={() => supprimerMonModele(m.id)}
-                          aria-label={`Supprimer le déroulé ${m.nom}`}
-                          title="Supprimer"
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* ---- Timer name ---- */}
-            <div className="form-section-modern">
-              <label>Nom du timer (optionnel)</label>
-              <input
-                type="text"
-                className="input"
-                placeholder="Ex : Atelier Design Thinking"
-                value={timerName}
-                onChange={(e) => setTimerName(e.target.value)}
-              />
-            </div>
-
-            {/* ---- Sessions ---- */}
-            <div className="form-section-modern">
-              <div className="section-header-create">
-                <div>
-                  <h2>Sessions</h2>
-                  <p className="section-subtitle">Glissez-déposez pour réorganiser</p>
-                </div>
-                <button
-                  className="btn btn-primary btn-sm"
-                  onClick={() => setShowAddSession(true)}
-                  type="button"
-                >
-                  + Ajouter une session
-                </button>
-              </div>
-
-              {/* Add session form */}
-              <AnimatePresence>
-                {showAddSession && (
-                  <motion.div
-                    className="add-session-card"
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: 'auto' }}
-                    exit={{ opacity: 0, height: 0 }}
-                    transition={{ duration: 0.25 }}
-                    style={{ overflow: 'hidden' }}
-                  >
-                    <div className="add-session-grid">
-                      <div className="form-group-modern">
-                        <label>Nom de la session</label>
-                        <input
-                          type="text"
-                          className="input"
-                          placeholder="Ex : Brainstorming"
-                          value={newSession.nom_session}
-                          onChange={(e) =>
-                            setNewSession({ ...newSession, nom_session: e.target.value })
-                          }
-                          onKeyDown={(e) => e.key === 'Enter' && handleAddSession()}
-                          autoFocus
-                        />
-                      </div>
-
-                      <div className="form-group-modern">
-                        <label>Durée (minutes)</label>
-                        <input
-                          type="number"
-                          className="input"
-                          min="1"
-                          value={newSession.duree_minutes}
-                          onChange={(e) =>
-                            setNewSession({
-                              ...newSession,
-                              duree_minutes: parseInt(e.target.value) || 1,
-                            })
-                          }
-                        />
-                      </div>
-
-                      <div className="form-group-modern">
-                        <label>Type</label>
-                        <select
-                          className="select"
-                          value={newSession.type}
-                          onChange={(e) =>
-                            setNewSession({
-                              ...newSession,
-                              type: e.target.value,
-                              couleur:
-                                e.target.value === 'pause' ? '#64748B' : newSession.couleur,
-                            })
-                          }
-                        >
-                          <option value="session">Session</option>
-                          <option value="pause">Pause</option>
-                        </select>
-                      </div>
-
-                      <div className="form-group-modern">
-                        <label>Couleur</label>
-                        <div className="color-picker-modern">
-                          {SESSION_COLORS.map((color) => (
-                            <button
-                              key={color}
-                              className={`color-option-modern ${newSession.couleur === color ? 'active' : ''}`}
-                              style={{ backgroundColor: color }}
-                              onClick={() => setNewSession({ ...newSession, couleur: color })}
-                              type="button"
-                              title={color}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="add-session-actions">
-                      <button className="btn btn-primary btn-sm" onClick={handleAddSession} type="button">
-                        Ajouter
-                      </button>
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => setShowAddSession(false)}
-                        type="button"
-                      >
-                        Annuler
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Session list */}
-              {sessions.length > 0 ? (
-                <DndContext
-                  sensors={sensors}
-                  collisionDetection={closestCenter}
-                  onDragEnd={handleDragEnd}
-                >
-                  <SortableContext items={sessions} strategy={verticalListSortingStrategy}>
-                    <div className="sessions-list-modern">
-                      <AnimatePresence>
-                        {sessions.map((session, index) => (
-                          <SortableSession
-                            key={session.id}
-                            session={session}
-                            index={index}
-                            onEdit={handleEditSession}
-                            onRemove={handleRemoveSession}
-                          />
-                        ))}
-                      </AnimatePresence>
-                    </div>
-                  </SortableContext>
-                </DndContext>
-              ) : !showAddSession ? (
-                <motion.div
-                  className="empty-state-modern"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                >
-                  <div className="empty-icon">⏱️</div>
-                  <h3>Aucune session</h3>
-                  <p>Ajoutez votre première session pour commencer</p>
-                </motion.div>
-              ) : null}
-            </div>
-
-            {/* ---- Enchaînement des séquences ---- */}
-            {sessions.length > 0 && (
-              <div className="form-section-modern">
-                <label>Passage d’une séquence à la suivante</label>
-                <div className="mode-choice">
-                  <button
-                    type="button"
-                    className={`mode-option ${!autoMode ? 'is-active' : ''}`}
-                    onClick={() => setAutoMode(false)}
-                    aria-pressed={!autoMode}
-                  >
-                    <span className="mode-option-title">Manuel</span>
-                    <span className="mode-option-desc">
-                      Vous décidez quand passer à la suite. Si ça déborde, l’écran
-                      affiche le dépassement.
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`mode-option ${autoMode ? 'is-active' : ''}`}
-                    onClick={() => setAutoMode(true)}
-                    aria-pressed={autoMode}
-                  >
-                    <span className="mode-option-title">Automatique</span>
-                    <span className="mode-option-desc">
-                      La séquence suivante démarre seule à la fin du décompte.
-                    </span>
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-ghost save-modele"
-                  onClick={enregistrerMonModele}
-                >
-                  {modeleEnregistre ? `« ${modeleEnregistre} » enregistré` : 'Enregistrer ce déroulé'}
-                </button>
-              </div>
-            )}
-
-            {/* ---- Summary & Create button ---- */}
-            {sessions.length > 0 && (
-              <motion.div
-                className="create-footer-modern"
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-              >
-                <div className="summary-info">
-                  <span>
-                    {sessions.length} session{sessions.length > 1 ? 's' : ''}
-                  </span>
-                  <span className="dot">·</span>
-                  <span>{totalMinutes} minute{totalMinutes > 1 ? 's' : ''} au total</span>
-                </div>
-                <motion.button
-                  className="btn btn-primary btn-lg"
-                  onClick={handleCreateTimer}
-                  disabled={isCreating}
-                  whileHover={{ scale: isCreating ? 1 : 1.02 }}
-                  whileTap={{ scale: isCreating ? 1 : 0.98 }}
-                >
-                  {isCreating ? 'Création en cours…' : 'Créer le timer'}
-                </motion.button>
-              </motion.div>
-            )}
+          <div className="at-cree-edition-actions">
+            <button type="button" className="btn btn-sm btn-secondary" onClick={() => copierDire(edition, 'Lien de modification copié')}><Icone nom="copier" taille={16} /> Copier</button>
+            <a className="btn btn-sm btn-secondary" href={edition}><Icone nom="crayon" taille={16} /> Modifier</a>
           </div>
-
-          {/* ---- INSUFFLE Footer ---- */}
-          <div className="insuffle-footer">
-            <p>
-              Timer par <span className="insuffle-mark">INSUFFLE</span>
-            </p>
-          </div>
-        </motion.div>
-      </div>
+        </section>
+        {timer.espace && <a className="at-retour-espace" href={`/espace/${timer.espace}`}><Icone nom="retour" taille={16} /> Retour à l’espace</a>}
+      </main>
+      {noeud}
     </div>
   )
 }
 
-export default CreateTimer
+export default function CreateTimer() {
+  const [params] = useSearchParams()
+  const espace = params.get('espace')
+  const [depart] = useState(() => {
+    const m = SESSION_TEMPLATES[params.get('modele')]
+    if (m) return { nom: m.name, sessions: depuisModele(m.sessions), auto: false }
+    return getBrouillon() || { nom: '', sessions: [], auto: false }
+  })
+  const [nom, setNom] = useState(depart.nom || '')
+  const [sessions, setSessions] = useState(depart.sessions)
+  const [auto, setAuto] = useState(Boolean(depart.auto))
+  const [modeles, setModeles] = useState(getMesModeles)
+  const [envoi, setEnvoi] = useState(false)
+  const [cree, setCree] = useState(null)
+  const fichier = useRef(null)
+  const compteur = useRef(0)
+  const { dire, noeud } = useToast()
+
+  useHead({
+    titre: cree ? 'Votre timer est prêt | Timer par INSUFFLE' : 'Créer un timer partagé gratuit, sans inscription | Timer par INSUFFLE',
+    description: 'Composez votre déroulé, projetez le temps restant et pilotez-le depuis votre téléphone. Gratuit, sans compte, prêt en une minute.',
+    chemin: '/create',
+    indexable: !espace && !cree,
+  })
+
+  useEffect(() => { if (!cree) saveBrouillon({ nom, sessions, auto }) }, [nom, sessions, auto, cree])
+
+  const remplacer = (n, liste, message) => {
+    const avant = { nom, sessions }
+    setNom(n)
+    setSessions(liste)
+    dire(message, avant.sessions.length
+      ? { action: 'Annuler', surAction: () => { setNom(avant.nom); setSessions(avant.sessions) } }
+      : {})
+  }
+
+  const ops = {
+    ajouter: (s, position) => setSessions((l) => {
+      const n = [...l]
+      n.splice(position ?? l.length, 0, { ...s, id: `n${Date.now()}_${compteur.current++}` })
+      return n
+    }),
+    modifier: (id, patch) => setSessions((l) => l.map((s) => (s.id === id ? { ...s, ...patch } : s))),
+    deplacer: (id, vers) => setSessions((l) => {
+      const n = [...l]
+      const [s] = n.splice(n.findIndex((x) => x.id === id), 1)
+      n.splice(vers, 0, s)
+      return n
+    }),
+    supprimer: (id) => {
+      const place = sessions.findIndex((s) => s.id === id)
+      const s = sessions[place]
+      setSessions((l) => l.filter((x) => x.id !== id))
+      dire(`« ${s.nom_session} » supprimée`, {
+        action: 'Annuler',
+        surAction: () => setSessions((l) => { const n = [...l]; n.splice(place, 0, s); return n }),
+      })
+    },
+  }
+
+  const importer = async (e) => {
+    const f = e.target.files[0]
+    e.target.value = ''
+    if (!f) return
+    try {
+      const c = await importSalonConfig(f)
+      remplacer(c.name || nom, depuisModele(c.sessions), 'Déroulé importé')
+    } catch {
+      dire('Ce fichier n’est pas un déroulé exporté depuis Timer', { erreur: true })
+    }
+  }
+
+  const enregistrer = () => {
+    const titre = nom.trim() || 'Déroulé sans titre'
+    if (saveMonModele(titre, sessions)) {
+      setModeles(getMesModeles())
+      dire(`« ${titre} » enregistré dans vos déroulés`)
+    } else dire('Enregistrement impossible sur cet appareil', { erreur: true })
+  }
+
+  const creer = async () => {
+    setEnvoi(true)
+    const titre = nom.trim() || 'Mon timer'
+    try {
+      const r = await fetch('/api/timer/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: titre, auto_mode: auto, espace_cle: espace || undefined,
+          sessions: sessions.map(({ nom_session, duree_secondes, couleur, type }) => ({ nom_session, duree_secondes, couleur, type })),
+        }),
+      })
+      const d = await r.json()
+      if (!d.success) throw new Error(d.error)
+      memoriserTimer({ ...d, name: titre, sessions_count: sessions.length })
+      saveBrouillon(null)
+      setCree({ ...d, name: titre, espace })
+      window.scrollTo(0, 0)
+    } catch {
+      dire('La création n’a pas abouti. Vérifiez la connexion et réessayez.', { erreur: true })
+      setEnvoi(false)
+    }
+  }
+
+  if (cree) return <Cree timer={cree} />
+
+  const total = sessions.reduce((t, s) => t + s.duree_secondes, 0)
+  const vide = sessions.length === 0
+
+  return (
+    <div className="at">
+      <header className="at-tete">
+        <Marque />
+        <a className="btn btn-ghost" href={espace ? `/espace/${espace}` : '/'}><Icone nom="retour" taille={16} /> {espace ? 'Mon espace' : 'Accueil'}</a>
+      </header>
+
+      <main className="at-corps">
+        <div className="at-titre">
+          <h1>Composez votre déroulé</h1>
+          <p>Ajoutez vos sessions une à une, ou partez d’un modèle. Vous pourrez tout changer en direct.</p>
+        </div>
+
+        <div className="at-grille">
+          <div className="at-principal">
+            <section aria-labelledby="t-modeles">
+              <h2 id="t-modeles" className="at-sous-titre">Partir d’un modèle</h2>
+              <div className="at-modeles">
+                {modeles.map((m) => (
+                  <div key={m.id} className="at-modele est-mien">
+                    <button type="button" onClick={() => remplacer(m.nom, depuisModele(m.sessions), `« ${m.nom} » chargé`)}>
+                      <strong>{m.nom}</strong>
+                      <span>Mon déroulé · {formatDuree(m.sessions.reduce((a, x) => a + (Number(x.duree_minutes) || 0) * 60, 0))}</span>
+                    </button>
+                    <button type="button" className="at-modele-retirer" aria-label={`Supprimer le déroulé ${m.nom}`} onClick={() => { deleteMonModele(m.id); setModeles(getMesModeles()) }}><Icone nom="croix" taille={15} /></button>
+                  </div>
+                ))}
+                {Object.entries(SESSION_TEMPLATES).map(([k, m]) => (
+                  <div key={k} className="at-modele">
+                    <button type="button" onClick={() => remplacer(m.name, depuisModele(m.sessions), `Modèle « ${m.name} » chargé`)}>
+                      <strong>{m.name}</strong>
+                      <span>{m.sessions.length} sessions · {formatDuree(m.sessions.reduce((a, s) => a + s.duree_minutes * 60, 0))}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="card at-carte">
+              <label htmlFor="nom">Nom du timer</label>
+              <input id="nom" type="text" className="input at-nom" maxLength={120} placeholder="Séminaire d’équipe" value={nom} onChange={(e) => setNom(e.target.value)} />
+              <div className="at-carte-tete">
+                <h2>Déroulé</h2>
+                <div>
+                  <button type="button" className="lien-discret" onClick={() => fichier.current.click()}>Importer</button>
+                  {!vide && <button type="button" className="lien-discret" onClick={() => exportSalonConfig(nom || 'Mon timer', sessions)}>Exporter</button>}
+                  <input ref={fichier} type="file" accept=".json,application/json" onChange={importer} hidden />
+                </div>
+              </div>
+              <SessionsEditor sessions={sessions} ops={ops} />
+              {vide && <p className="at-vide">Tapez un nom et une durée, par exemple « Tour de table 15 », puis Entrée. La session apparaît ici et vous enchaînez.</p>}
+            </section>
+          </div>
+
+          <aside className="at-cote">
+            <div className="card at-carte at-resume">
+              <div className="at-total">
+                <span>Durée totale</span>
+                <strong>{vide ? '—' : formatDuree(total)}</strong>
+                {!vide && <span>{sessions.length} session{sessions.length > 1 ? 's' : ''}, fin vers {formatHeure(Date.now() + total * 1000)} si vous démarrez maintenant</span>}
+              </div>
+              {!vide && (
+                <div className="at-frise" aria-hidden="true">
+                  {sessions.map((s) => <span key={s.id} style={{ flexGrow: s.duree_secondes, background: s.couleur }} />)}
+                </div>
+              )}
+              <fieldset className="at-mode">
+                <legend>À la fin d’une session</legend>
+                <label className={auto ? '' : 'est-actif'}>
+                  <input type="radio" name="mode" checked={!auto} onChange={() => setAuto(false)} />
+                  <span><strong>Je passe à la suite</strong>L’écran affiche le dépassement.</span>
+                </label>
+                <label className={auto ? 'est-actif' : ''}>
+                  <input type="radio" name="mode" checked={auto} onChange={() => setAuto(true)} />
+                  <span><strong>La suite démarre seule</strong>Aucune intervention.</span>
+                </label>
+              </fieldset>
+              <button type="button" className="btn btn-primary btn-lg btn-block at-creer" onClick={creer} disabled={envoi || vide}>
+                {envoi ? 'Création…' : 'Créer le timer'}
+              </button>
+              <button type="button" className="btn btn-ghost btn-block" onClick={enregistrer} disabled={vide}><Icone nom="signet" taille={17} /> Garder ce déroulé</button>
+            </div>
+          </aside>
+        </div>
+      </main>
+      {noeud}
+    </div>
+  )
+}

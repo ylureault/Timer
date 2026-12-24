@@ -1,26 +1,26 @@
 // ============================================
-// FEATURE 1: TEMPLATES PRÉDÉFINIS
+// MODÈLES PRÊTS À L'EMPLOI
 // ============================================
 
 export const SESSION_TEMPLATES = {
   atelier: {
     name: 'Atelier de co-construction',
-    resume: '2 h 30 · divergence puis convergence',
+    resume: '2 h 15 · divergence puis convergence',
     sessions: [
-      { nom_session: 'Cadrage & règles du jeu', duree_minutes: 10, couleur: '#1f3a8b', type: 'session' },
+      { nom_session: 'Cadrage et règles du jeu', duree_minutes: 10, couleur: '#1f3a8b', type: 'session' },
       { nom_session: 'Divergence : idéation', duree_minutes: 30, couleur: '#2a4db3', type: 'session' },
       { nom_session: 'Pause', duree_minutes: 10, couleur: '#94a3b8', type: 'pause' },
       { nom_session: 'Regroupement des idées', duree_minutes: 25, couleur: '#0e7490', type: 'session' },
       { nom_session: 'Convergence : priorisation', duree_minutes: 30, couleur: '#15803d', type: 'session' },
       { nom_session: 'Plan d’action', duree_minutes: 20, couleur: '#a16207', type: 'session' },
-      { nom_session: 'Clôture & météo', duree_minutes: 10, couleur: '#7c3aed', type: 'session' },
+      { nom_session: 'Clôture et météo', duree_minutes: 10, couleur: '#7c3aed', type: 'session' },
     ],
   },
   formationJournee: {
-    name: 'Formation — journée',
-    resume: '7 h · apports, pratique et pauses',
+    name: 'Journée de formation',
+    resume: '6 h · apports, pratique et pauses',
     sessions: [
-      { nom_session: 'Accueil & objectifs', duree_minutes: 20, couleur: '#1f3a8b', type: 'session' },
+      { nom_session: 'Accueil et objectifs', duree_minutes: 20, couleur: '#1f3a8b', type: 'session' },
       { nom_session: 'Apport 1', duree_minutes: 50, couleur: '#2a4db3', type: 'session' },
       { nom_session: 'Pause', duree_minutes: 15, couleur: '#94a3b8', type: 'pause' },
       { nom_session: 'Mise en pratique', duree_minutes: 60, couleur: '#15803d', type: 'session' },
@@ -28,7 +28,7 @@ export const SESSION_TEMPLATES = {
       { nom_session: 'Apport 2', duree_minutes: 45, couleur: '#0e7490', type: 'session' },
       { nom_session: 'Pause', duree_minutes: 15, couleur: '#94a3b8', type: 'pause' },
       { nom_session: 'Atelier appliqué', duree_minutes: 75, couleur: '#a16207', type: 'session' },
-      { nom_session: 'Synthèse & évaluation', duree_minutes: 20, couleur: '#7c3aed', type: 'session' },
+      { nom_session: 'Synthèse et évaluation', duree_minutes: 20, couleur: '#7c3aed', type: 'session' },
     ],
   },
   codir: {
@@ -40,23 +40,23 @@ export const SESSION_TEMPLATES = {
       { nom_session: 'Sujet de fond 1', duree_minutes: 30, couleur: '#0e7490', type: 'session' },
       { nom_session: 'Pause', duree_minutes: 10, couleur: '#94a3b8', type: 'pause' },
       { nom_session: 'Sujet de fond 2', duree_minutes: 30, couleur: '#15803d', type: 'session' },
-      { nom_session: 'Décisions & qui fait quoi', duree_minutes: 15, couleur: '#a16207', type: 'session' },
+      { nom_session: 'Décisions et qui fait quoi', duree_minutes: 15, couleur: '#a16207', type: 'session' },
     ],
   },
   seminaire: {
     name: 'Séminaire d’équipe',
-    resume: '3 h · collectif et projection',
+    resume: '2 h 45 · collectif et projection',
     sessions: [
       { nom_session: 'Brise-glace', duree_minutes: 15, couleur: '#7c3aed', type: 'session' },
       { nom_session: 'Où en sommes-nous ?', duree_minutes: 35, couleur: '#1f3a8b', type: 'session' },
       { nom_session: 'Pause', duree_minutes: 15, couleur: '#94a3b8', type: 'pause' },
       { nom_session: 'Futur désiré', duree_minutes: 45, couleur: '#0e7490', type: 'session' },
-      { nom_session: 'Chemin & engagements', duree_minutes: 40, couleur: '#15803d', type: 'session' },
+      { nom_session: 'Chemin et engagements', duree_minutes: 40, couleur: '#15803d', type: 'session' },
       { nom_session: 'Clôture', duree_minutes: 15, couleur: '#a16207', type: 'session' },
     ],
   },
   pitchs: {
-    name: 'Pitchs & soutenances',
+    name: 'Pitchs et soutenances',
     resume: '1 h · temps égal pour chacun',
     sessions: [
       { nom_session: 'Cadrage du jury', duree_minutes: 10, couleur: '#1f3a8b', type: 'session' },
@@ -71,7 +71,7 @@ export const SESSION_TEMPLATES = {
   },
   focus: {
     name: 'Temps de travail concentré',
-    resume: '2 h · quatre blocs',
+    resume: '2 h 15 · quatre blocs',
     sessions: [
       { nom_session: 'Bloc de concentration 1', duree_minutes: 25, couleur: '#1f3a8b', type: 'session' },
       { nom_session: 'Pause', duree_minutes: 5, couleur: '#94a3b8', type: 'pause' },
@@ -111,7 +111,7 @@ export const saveMonModele = (nom, sessions) => {
     enregistre_le: new Date().toISOString(),
     sessions: sessions.map((s) => ({
       nom_session: s.nom_session,
-      duree_minutes: s.duree_minutes,
+      duree_minutes: s.duree_secondes / 60,
       couleur: s.couleur,
       type: s.type,
     })),
@@ -137,7 +137,7 @@ export const deleteMonModele = (id) => {
 }
 
 // ============================================
-// FEATURE 2: EXPORT/IMPORT JSON
+// EXPORT / IMPORT
 // ============================================
 
 export const exportSalonConfig = (salonName, sessions) => {
@@ -147,7 +147,7 @@ export const exportSalonConfig = (salonName, sessions) => {
     created_at: new Date().toISOString(),
     sessions: sessions.map(s => ({
       nom_session: s.nom_session,
-      duree_minutes: s.duree_minutes,
+      duree_minutes: s.duree_secondes / 60,
       couleur: s.couleur,
       type: s.type
     }))
@@ -155,7 +155,7 @@ export const exportSalonConfig = (salonName, sessions) => {
 
   const dataStr = JSON.stringify(config, null, 2)
   const dataUri = 'data:application/json;charset=utf-8,' + encodeURIComponent(dataStr)
-  const exportFileDefaultName = `timer-salon-${salonName.replace(/\s+/g, '-')}.json`
+  const exportFileDefaultName = `deroule-${salonName.replace(/\s+/g, '-')}.json`
 
   const linkElement = document.createElement('a')
   linkElement.setAttribute('href', dataUri)
@@ -183,236 +183,15 @@ export const importSalonConfig = (file) => {
 }
 
 // ============================================
-// FEATURE 3: MODE PLEIN ÉCRAN
+// NOTES
 // ============================================
 
-export const toggleFullscreen = () => {
-  if (!document.fullscreenElement) {
-    document.documentElement.requestFullscreen().catch(err => {
-      console.error('Erreur fullscreen:', err)
-    })
-    return true
-  } else {
-    document.exitFullscreen()
-    return false
-  }
+export const saveSessionNotes = (code, sessionId, notes) => {
+  try { localStorage.setItem(`notes_${code}_${sessionId}`, notes) } catch { /* stockage plein */ }
 }
 
-// ============================================
-// FEATURE 4: SONS DE NOTIFICATION
-// ============================================
-
-class SoundManager {
-  constructor() {
-    this.enabled = localStorage.getItem('sounds_enabled') !== 'false'
-    this.audioContext = null
-  }
-
-  enable() {
-    this.enabled = true
-    localStorage.setItem('sounds_enabled', 'true')
-  }
-
-  disable() {
-    this.enabled = false
-    localStorage.setItem('sounds_enabled', 'false')
-  }
-
-  playBeep(frequency = 440, duration = 200) {
-    if (!this.enabled) return
-
-    try {
-      if (!this.audioContext) {
-        this.audioContext = new (window.AudioContext || window.webkitAudioContext)()
-      }
-
-      const oscillator = this.audioContext.createOscillator()
-      const gainNode = this.audioContext.createGain()
-
-      oscillator.connect(gainNode)
-      gainNode.connect(this.audioContext.destination)
-
-      oscillator.frequency.value = frequency
-      oscillator.type = 'sine'
-
-      gainNode.gain.setValueAtTime(0.3, this.audioContext.currentTime)
-      gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + duration / 1000)
-
-      oscillator.start(this.audioContext.currentTime)
-      oscillator.stop(this.audioContext.currentTime + duration / 1000)
-    } catch (e) {
-      console.error('Sound error:', e)
-    }
-  }
-
-  playSessionEnd() {
-    this.playBeep(880, 300)
-    setTimeout(() => this.playBeep(1046, 300), 350)
-  }
-
-  playWarning() {
-    this.playBeep(660, 500)
-  }
-
-  playSuccess() {
-    this.playBeep(523, 150)
-    setTimeout(() => this.playBeep(659, 150), 150)
-    setTimeout(() => this.playBeep(784, 300), 300)
-  }
-}
-
-export const soundManager = new SoundManager()
-
-// ============================================
-// FEATURE 5: THÈMES DE COULEUR
-// ============================================
-
-export const THEMES = {
-  light: {
-    name: 'Clair',
-    colors: {
-      background: '#f9fafb',
-      text: '#111827',
-      primary: '#6366f1',
-      secondary: '#14b8a6'
-    }
-  },
-  dark: {
-    name: 'Sombre',
-    colors: {
-      background: '#111827',
-      text: '#f9fafb',
-      primary: '#818cf8',
-      secondary: '#2dd4bf'
-    }
-  },
-  sunset: {
-    name: 'Coucher de soleil',
-    colors: {
-      background: '#1e1b4b',
-      text: '#fef3c7',
-      primary: '#f59e0b',
-      secondary: '#ec4899'
-    }
-  }
-}
-
-export const applyTheme = (themeName) => {
-  const theme = THEMES[themeName]
-  if (!theme) return
-
-  const root = document.documentElement
-  Object.entries(theme.colors).forEach(([key, value]) => {
-    root.style.setProperty(`--theme-${key}`, value)
-  })
-
-  localStorage.setItem('selected_theme', themeName)
-}
-
-// ============================================
-// FEATURE 7: RACCOURCIS CLAVIER
-// ============================================
-
-export const setupKeyboardShortcuts = (handlers) => {
-  const handleKeyPress = (e) => {
-    // Ignore si on est dans un input
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
-      return
-    }
-
-    switch (e.key) {
-      case ' ':
-        e.preventDefault()
-        handlers.playPause?.()
-        break
-      case 'ArrowRight':
-        e.preventDefault()
-        handlers.next?.()
-        break
-      case 'ArrowLeft':
-        e.preventDefault()
-        handlers.previous?.()
-        break
-      case 'f':
-      case 'F':
-        if (!e.ctrlKey && !e.metaKey) {
-          e.preventDefault()
-          handlers.fullscreen?.()
-        }
-        break
-      case 'Escape':
-        handlers.exitFullscreen?.()
-        break
-      case '+':
-        e.preventDefault()
-        handlers.addTime?.(60)
-        break
-      case '-':
-        e.preventDefault()
-        handlers.addTime?.(-60)
-        break
-      default:
-        break
-    }
-  }
-
-  document.addEventListener('keydown', handleKeyPress)
-  return () => document.removeEventListener('keydown', handleKeyPress)
-}
-
-// ============================================
-// FEATURE 10: QR CODE GÉNÉRATION
-// ============================================
-
-export const generateQRCodeSVG = (text, size = 200) => {
-  // QR Code simple avec SVG (Version simplifié)
-  // Pour une vraie app, utilisez une lib comme qrcode.react
-  const encoded = encodeURIComponent(text)
-  return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encoded}`
-}
-
-// ============================================
-// FEATURE 6: HISTORIQUE LOCAL
-// ============================================
-
-export const getHistory = () => {
-  try {
-    return JSON.parse(localStorage.getItem('salon_history') || '[]')
-  } catch {
-    return []
-  }
-}
-
-export const clearHistory = () => {
-  localStorage.removeItem('salon_history')
-}
-
-// ============================================
-// FEATURE 8 & 9: NOTES ET STATS
-// ============================================
-
-export const saveSessionNotes = (salonCode, sessionId, notes) => {
-  const key = `notes_${salonCode}_${sessionId}`
-  localStorage.setItem(key, notes)
-}
-
-export const getSessionNotes = (salonCode, sessionId) => {
-  const key = `notes_${salonCode}_${sessionId}`
-  return localStorage.getItem(key) || ''
-}
-
-export const calculateStats = (sessions, completedSessions) => {
-  const totalDuration = sessions.reduce((acc, s) => acc + s.duree_secondes, 0)
-  const completedDuration = completedSessions.reduce((acc, s) => acc + s.duree_secondes, 0)
-  const progress = (completedDuration / totalDuration) * 100
-
-  return {
-    total_sessions: sessions.length,
-    completed_sessions: completedSessions.length,
-    total_duration_minutes: Math.floor(totalDuration / 60),
-    completed_duration_minutes: Math.floor(completedDuration / 60),
-    progress_percentage: Math.round(progress)
-  }
+export const getSessionNotes = (code, sessionId) => {
+  try { return localStorage.getItem(`notes_${code}_${sessionId}`) || '' } catch { return '' }
 }
 
 // ============================================
@@ -457,6 +236,12 @@ export const getMesEspaces = () => {
   }
 }
 
+export const oublierEspace = (cle) => {
+  try {
+    localStorage.setItem(CLE_ESPACES, JSON.stringify(getMesEspaces().filter((e) => e.cle !== cle)))
+  } catch { /* stockage indisponible */ }
+}
+
 export const memoriserEspace = (cle, nom) => {
   try {
     const liste = getMesEspaces().filter((e) => e.cle !== cle)
@@ -467,3 +252,42 @@ export const memoriserEspace = (cle, nom) => {
     return getMesEspaces()
   }
 }
+
+// ============================================
+// BROUILLON — un déroulé commencé n'est jamais perdu
+// ============================================
+
+const CLE_BROUILLON = 'timer_brouillon'
+
+export const getBrouillon = () => {
+  try {
+    const b = JSON.parse(localStorage.getItem(CLE_BROUILLON) || 'null')
+    return b && Array.isArray(b.sessions) && b.sessions.length ? b : null
+  } catch {
+    return null
+  }
+}
+
+export const saveBrouillon = (b) => {
+  try {
+    if (b?.sessions?.length) localStorage.setItem(CLE_BROUILLON, JSON.stringify(b))
+    else localStorage.removeItem(CLE_BROUILLON)
+  } catch { /* stockage indisponible */ }
+}
+
+export const memoriserTimer = ({ code, edit_token, name, sessions_count }) => {
+  try {
+    const reste = getMesTimers().filter((t) => t.code !== code)
+    localStorage.setItem(CLE_TIMERS, JSON.stringify([
+      { code, edit_token, name, sessions_count, created_at: new Date().toISOString() }, ...reste,
+    ].slice(0, 20)))
+  } catch { /* stockage indisponible */ }
+}
+
+export const depuisModele = (sessions) => sessions.map((s, i) => ({
+  id: `m${Date.now()}_${i}`,
+  nom_session: s.nom_session || `Session ${i + 1}`,
+  duree_secondes: Math.max(10, Math.round((Number(s.duree_minutes) || 5) * 60)),
+  couleur: /^#[0-9a-f]{6}$/i.test(s.couleur || '') ? s.couleur : '#1f3a8b',
+  type: s.type === 'pause' ? 'pause' : 'session',
+}))

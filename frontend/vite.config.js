@@ -1,16 +1,14 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-export default defineConfig({
+export default defineConfig(({ isSsrBuild }) => ({
   plugins: [react()],
   build: {
     sourcemap: false,
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          vendor: ['react', 'react-dom', 'react-router-dom'],
-        },
-      },
+    // La scène 3D dépasse le seuil d'alerte, mais ne se charge qu'après la page.
+    chunkSizeWarningLimit: 600,
+    rollupOptions: isSsrBuild ? {} : {
+      output: { manualChunks: { vendor: ['react', 'react-dom', 'react-router-dom'] } },
     },
   },
   server: {
@@ -29,4 +27,4 @@ export default defineConfig({
       }
     }
   }
-})
+}))

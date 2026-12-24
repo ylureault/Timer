@@ -233,3 +233,7 @@
   .esp-carte-actions .btn { flex: 1; justify-content: center; }
   .esp-retirer { margin-left: 0; }
 }
+
+.esp-tete { padding-inline: max(1.5rem, calc((100vw - 56rem) / 2 + 1.5rem)); }
+.esp-carte-etat { color: var(--gris-texte); }
+@media (max-width: 640px) { .esp-tete { padding-inline: 1.1rem; } }

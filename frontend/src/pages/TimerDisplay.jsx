@@ -1,33 +1,18 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import QRCode from 'qrcode';
+import Icone from '../components/Icones';
+import QrCode from '../components/QrCode';
+import SessionsEditor from '../components/SessionsEditor';
+import { useToast } from '../components/Toast';
+import useHead from '../hooks/useHead';
+import { useDeroule, useTimerLive } from '../hooks/useTimerLive';
+import useVeille from '../hooks/useVeille';
+import { bip, carillon, cloche } from '../utils/sons';
+import { formatDuree, formatHeure, formatTemps, insecable } from '../utils/sessions';
 import '../styles/TimerDisplay.css';
 
-// Three display themes only: luxe, aplat, aurora
 const THEMES = ['timetimer', 'jauge', 'luxe', 'aplat', 'aurora'];
-
-const getWsUrl = () => {
-  if (import.meta.env.VITE_WS_URL) return import.meta.env.VITE_WS_URL;
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/ws`;
-};
-
-// Le QR était généré par api.qrserver.com. Réseau filtrant, salle sans accès
-// sortant ou service en panne, et le seul chemin vers les commandes
-// disparaissait. Il est maintenant encodé dans le navigateur.
-
-// Temps signé : au-delà de l'échéance on compte le dépassement (+2:14) plutôt
-// que de rester figé à 0:00, qui ne dit rien au facilitateur.
-const formatTime = (seconds) => {
-  const raw = Math.floor(seconds);
-  const over = raw < 0;
-  const s = Math.abs(raw);
-  const mins = Math.floor(s / 60);
-  const secs = s % 60;
-  const body = `${mins}:${secs.toString().padStart(2, '0')}`;
-  return { mins, secs, over, display: over ? `+${body}` : body };
-};
 
 // ============================================================
 // THEME RENDERERS — each receives { time, progress, state, currentSession, sessionColor }
@@ -83,7 +68,7 @@ const LuxeTimer = ({ time, progress, state, currentSession, sessionColor }) => {
             animate={{ strokeDashoffset: offset }}
             transition={{ duration: 0.6, ease: 'linear' }}
             transform={`rotate(-90 ${size / 2} ${size / 2})`}
-            style={{ filter: `drop-shadow(0 0 12px ${sessionColor}88)` }}
+            style={{ filter: `drop-shadow(0 0 12px color-mix(in srgb, ${sessionColor} 50%, transparent))` }}
           />
         </svg>
         <div className="luxe-center">
@@ -117,7 +102,7 @@ const AuroraTimer = ({ time, progress, state, currentSession, sessionColor }) =>
     <motion.div
       className="aurora-orb"
       style={{
-        background: `radial-gradient(circle at 50% 50%, ${sessionColor}cc 0%, ${sessionColor}55 35%, transparent 70%)`,
+        background: `radial-gradient(circle at 50% 50%, color-mix(in srgb, ${sessionColor} 75%, transparent) 0%, color-mix(in srgb, ${sessionColor} 30%, transparent) 35%, transparent 70%)`,
       }}
       animate={{ scale: state?.mode === 'play' ? [1, 1.06, 1] : 1, opacity: [0.85, 1, 0.85] }}
       transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
@@ -145,8 +130,11 @@ const urgencyColor = (reste, { vif = false } = {}) => {
     const t = r / 0.5;                // 1 à mi-parcours -> 0 à l'échéance
     teinte = 32 * t;                  // orange -> rouge
   }
-  const sat = vif ? 72 : 62;
-  const lum = vif ? 44 : 40;
+  // Les jaunes et les orangés virent au brun s'ils sont aussi sombres que le
+  // vert ou le rouge : on les éclaircit au milieu du parcours.
+  const milieu = Math.max(0, 1 - Math.abs(r - 0.55) / 0.45);
+  const sat = (vif ? 68 : 62) + 20 * milieu;
+  const lum = (vif ? 41 : 40) + 8 * milieu;
   return `hsl(${teinte.toFixed(1)} ${sat}% ${lum}%)`;
 };
 
@@ -207,7 +195,7 @@ const TimeTimerDisplay = ({ time, progress, state }) => {
       {/* Frère du cadran, pas enfant : .tt-dial a un ratio fixe, un enfant
           en déborderait et recouvrirait la ligne « Ensuite ». */}
       <div className="tt-readout">
-        <div className="tt-time" style={{ color: couleur }}>{time.display}</div>
+        <div className="tt-time">{time.display}</div>
         <StatusLabel mode={state?.mode} />
       </div>
     </div>
@@ -238,230 +226,92 @@ const THEME_RENDERERS = {
 
 export default function TimerDisplay() {
   const { code } = useParams();
-  const [state, setState] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [localTime, setLocalTime] = useState(0);
+  const { dire, noeud } = useToast();
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const { etat: state, restant: localTime, erreur, enLigne, envoyer } =
+    useTimerLive(code, 'ecran', () => { if (soundEnabled) cloche(); });
+  const ops = useDeroule({ etat: state, envoyer, dire });
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showTransition, setShowTransition] = useState(false);
   const [showQRCode, setShowQRCode] = useState(false);
-  const [soundEnabled, setSoundEnabled] = useState(true);
-  const [qrDataUrl, setQrDataUrl] = useState(null);
+  const [panneau, setPanneau] = useState(false);
   // Le plein écran ne peut pas être déclenché sans geste de l'utilisateur :
   // les navigateurs l'interdisent. On propose donc, une seule fois.
-  const [proposerPleinEcran, setProposerPleinEcran] = useState(
-    () => !document.fullscreenElement && localStorage.getItem('td_plein_ecran_vu') !== '1'
-  );
+  const [proposerPleinEcran, setProposerPleinEcran] = useState(() => {
+    try { return !document.fullscreenElement && localStorage.getItem('td_plein_ecran_vu') !== '1'; } catch { return false; }
+  });
   const refuserPleinEcran = useCallback(() => {
     setProposerPleinEcran(false);
     try { localStorage.setItem('td_plein_ecran_vu', '1'); } catch { /* ignore */ }
   }, []);
 
-  const wsRef = useRef(null);
-  const pollRef = useRef(null);
-  const tickRef = useRef(null);
   const containerRef = useRef(null);
-  const prevSessionRef = useRef(null);
-  const audioRef = useRef(null);
-  const lastBeepRef = useRef(null);
-
   const theme = THEMES.includes(state?.theme) ? state.theme : 'timetimer';
+  const idCourant = state?.current_session?.id;
 
-  // ---- normalize + apply a state payload (from WS or polling) ----
-  const applyState = useCallback((data) => {
-    if (!data || (data.success === false)) return;
-    setError(null);
-    setLoading(false);
-    if (prevSessionRef.current !== null && data.session_en_cours !== prevSessionRef.current) {
-      setShowTransition(true);
-      setTimeout(() => setShowTransition(false), 1800);
-    }
-    prevSessionRef.current = data.session_en_cours;
-    setState(data);
-    setLocalTime(data.temps_restant ?? 0);
-  }, []);
+  useHead({});
+  useVeille(Boolean(state));
 
-  // ---- Pilotage direct depuis l'écran qui projette ----
-  // Sans cela, il fallait un second appareil pour la moindre action.
+  // ---- annonce de la session suivante ----
+  // On suit l'id et non la position : insérer une session avant celle en cours
+  // décale son numéro sans changer de session.
+  const precedent = useRef(null);
+  useEffect(() => {
+    if (!idCourant) return undefined;
+    const change = precedent.current !== null && precedent.current !== idCourant;
+    precedent.current = idCourant;
+    if (!change) return undefined;
+    setShowTransition(true);
+    const t = setTimeout(() => setShowTransition(false), 1800);
+    return () => { clearTimeout(t); setShowTransition(false); };
+  }, [idCourant]);
+
+  // ---- pilotage depuis l'écran qui projette ----
   const [barreVisible, setBarreVisible] = useState(false);
   const masquerRef = useRef(null);
-
-  const piloter = useCallback(async (action, corps) => {
-    try {
-      await fetch(`/api/timer/${code}/${action}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: corps ? JSON.stringify(corps) : undefined,
-      });
-      const r = await fetch(`/api/timer/${code}/state`);
-      const d = await r.json();
-      if (d.success) applyState(d);
-    } catch {
-      /* le polling reprendra la main */
-    }
-  }, [code, applyState]);
+  const piloter = (action, corps) => ops.tenter(() => envoyer('POST', action, corps));
 
   const reveillerBarre = useCallback(() => {
     setBarreVisible(true);
     clearTimeout(masquerRef.current);
-    // On la laisse disparaître : l'écran est projeté, il doit rester propre.
+    // Elle disparaît d'elle-même : l'écran est projeté, il doit rester propre.
     masquerRef.current = setTimeout(() => setBarreVisible(false), 3500);
   }, []);
 
   useEffect(() => {
-    window.addEventListener('mousemove', reveillerBarre);
+    window.addEventListener('pointermove', reveillerBarre);
+    window.addEventListener('pointerdown', reveillerBarre);
     return () => {
-      window.removeEventListener('mousemove', reveillerBarre);
+      window.removeEventListener('pointermove', reveillerBarre);
+      window.removeEventListener('pointerdown', reveillerBarre);
       clearTimeout(masquerRef.current);
     };
   }, [reveillerBarre]);
 
-  // ---- polling fallback ----
-  const pollOnce = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/timer/${code}/state`);
-      const data = await res.json();
-      if (data.success) applyState(data);
-      else setError(data.error || 'Timer introuvable');
-    } catch {
-      setError('Erreur de connexion');
+  // ---- sons : trois bips avant la fin, un carillon à l'échéance ----
+  const dernierBip = useRef(null);
+  const sonnee = useRef(null);
+  useEffect(() => {
+    if (state?.mode !== 'play') return;
+    if (localTime > 0) {
+      sonnee.current = null; // du temps a été ajouté : la fin resonnera
+      if (localTime <= 3 && dernierBip.current !== localTime && soundEnabled) bip(localTime === 1);
+      dernierBip.current = localTime;
+    } else if (sonnee.current !== idCourant) {
+      // Ouvert en plein dépassement : l'échéance est passée, on ne sonne pas.
+      const enDirect = dernierBip.current !== null || localTime >= -1;
+      sonnee.current = idCourant;
+      if (soundEnabled && enDirect) carillon();
     }
-  }, [code, applyState]);
+  }, [localTime, soundEnabled, state?.mode, idCourant]);
 
-  // ---- WebSocket (primary) with polling fallback ----
+  // ---- titre de l'onglet ----
   useEffect(() => {
-    let closed = false;
-
-    const startPolling = () => {
-      if (pollRef.current) return;
-      pollOnce();
-      pollRef.current = setInterval(pollOnce, 1000);
-    };
-    const stopPolling = () => {
-      if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
-    };
-
-    const connect = () => {
-      try {
-        const ws = new WebSocket(`${getWsUrl()}?code=${code}`);
-        wsRef.current = ws;
-
-        const fallbackTimer = setTimeout(() => {
-          if (ws.readyState !== WebSocket.OPEN) startPolling();
-        }, 2500);
-
-        ws.onopen = () => { clearTimeout(fallbackTimer); stopPolling(); setError(null); };
-        ws.onmessage = (e) => {
-          try {
-            const data = JSON.parse(e.data);
-            if (data.type === 'state') applyState(data);
-          } catch { /* ignore */ }
-        };
-        ws.onclose = () => {
-          clearTimeout(fallbackTimer);
-          if (!closed) { startPolling(); setTimeout(connect, 3000); }
-        };
-        ws.onerror = () => { startPolling(); };
-      } catch {
-        startPolling();
-      }
-    };
-
-    connect();
-    // ensure we have an initial state quickly
-    pollOnce();
-
-    return () => {
-      closed = true;
-      stopPolling();
-      if (wsRef.current) wsRef.current.close();
-    };
-  }, [code, applyState, pollOnce]);
-
-  // ---- periodic resync (corrects drift in backgrounded tabs; server only
-  //      broadcasts on actions, so the local countdown can drift) ----
-  useEffect(() => {
-    const id = setInterval(() => { pollOnce(); }, 15000);
-    return () => clearInterval(id);
-  }, [pollOnce]);
-
-  // ---- local countdown ----
-  useEffect(() => {
-    if (state?.mode === 'play') {
-      tickRef.current = setInterval(() => {
-        // pas de borne à 0 : le compteur continue en négatif pour afficher
-        // le dépassement
-        setLocalTime((prev) => prev - 1);
-      }, 1000);
-    } else {
-      clearInterval(tickRef.current);
-    }
-    return () => clearInterval(tickRef.current);
-  }, [state?.mode]);
-
-  // ---- soft beep on the final 3 seconds ----
-  useEffect(() => {
-    if (!soundEnabled || state?.mode !== 'play') return;
-    if (localTime > 0 && localTime <= 3 && lastBeepRef.current !== localTime) {
-      lastBeepRef.current = localTime;
-      try {
-        if (!audioRef.current) audioRef.current = new (window.AudioContext || window.webkitAudioContext)();
-        const ac = audioRef.current;
-        const osc = ac.createOscillator();
-        const gain = ac.createGain();
-        osc.connect(gain); gain.connect(ac.destination);
-        osc.frequency.value = localTime === 1 ? 1040 : 760;
-        osc.type = 'sine';
-        gain.gain.setValueAtTime(0.0001, ac.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.12, ac.currentTime + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.18);
-        osc.start(); osc.stop(ac.currentTime + 0.2);
-      } catch { /* ignore */ }
-    }
-  }, [localTime, soundEnabled, state?.mode]);
-
-  // ---- carillon de fin de séquence ----
-  // Il n'y avait qu'un bip à 3, 2, 1 : rien au moment qui compte. Dans une
-  // salle, c'est l'écran projeté qui doit sonner, pas le téléphone du
-  // facilitateur resté dans sa poche.
-  const finSonneeRef = useRef(null);
-  useEffect(() => {
-    if (!soundEnabled || state?.mode !== 'play') return;
-    const cle = `${state?.session_en_cours}`;
-    if (localTime > 0 || finSonneeRef.current === cle) return;
-    finSonneeRef.current = cle;
-    try {
-      if (!audioRef.current) audioRef.current = new (window.AudioContext || window.webkitAudioContext)();
-      const ac = audioRef.current;
-      // Trois notes descendantes : reconnaissable de loin, sans être agressif.
-      [
-        { f: 880, t: 0 },
-        { f: 660, t: 0.18 },
-        { f: 440, t: 0.36 },
-      ].forEach(({ f, t }) => {
-        const osc = ac.createOscillator();
-        const gain = ac.createGain();
-        osc.connect(gain); gain.connect(ac.destination);
-        osc.frequency.value = f;
-        osc.type = 'sine';
-        const d = ac.currentTime + t;
-        gain.gain.setValueAtTime(0.0001, d);
-        gain.gain.exponentialRampToValueAtTime(0.2, d + 0.03);
-        gain.gain.exponentialRampToValueAtTime(0.0001, d + 0.55);
-        osc.start(d); osc.stop(d + 0.6);
-      });
-    } catch { /* contexte audio indisponible */ }
-  }, [localTime, soundEnabled, state?.mode, state?.session_en_cours]);
-
-  // ---- document title ----
-  useEffect(() => {
-    const t = formatTime(localTime);
-    const name = state?.current_session?.nom_session || 'Timer';
-    if (state?.mode === 'play') document.title = `${t.display} — ${name}`;
-    else if (state?.mode === 'pause') document.title = `❚❚ ${t.display} — ${name}`;
-    else if (state?.mode === 'termine') document.title = `✓ Terminé — Timer par INSUFFLE`;
-    else document.title = `Timer par INSUFFLE`;
-    return () => { document.title = 'Timer par INSUFFLE'; };
+    const nom = state?.current_session?.nom_session || 'Timer';
+    const t = formatTemps(localTime);
+    document.title = state?.mode === 'play' ? `${t} · ${nom}`
+      : state?.mode === 'pause' ? `En pause, ${t} · ${nom}`
+        : state?.mode === 'termine' ? 'Terminé | Timer par INSUFFLE' : 'Timer par INSUFFLE';
   }, [localTime, state?.mode, state?.current_session?.nom_session]);
 
   // ---- fullscreen ----
@@ -482,11 +332,17 @@ export default function TimerDisplay() {
   // ---- keyboard shortcuts ----
   useEffect(() => {
     const onKey = (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.target.closest?.('input, textarea, select, .td-panneau') || e.ctrlKey || e.metaKey || e.altKey) {
+        if (e.key === 'Escape') setPanneau(false);
+        return;
+      }
+      // Espace et Entrée activent déjà le bouton qui a le focus.
+      if (e.key === ' ' && e.target.matches?.('button:focus-visible, a:focus-visible')) return;
       switch (e.key.toLowerCase()) {
         case 'f': e.preventDefault(); toggleFullscreen(); break;
         case 'm': setSoundEnabled((s) => !s); break;
         case 'q': setShowQRCode((q) => !q); break;
+        case 'd': e.preventDefault(); setPanneau((p) => !p); break;
         case 'c': navigator.clipboard?.writeText(code); break;
         case ' ':
           e.preventDefault();
@@ -497,58 +353,46 @@ export default function TimerDisplay() {
         case 'arrowleft': e.preventDefault(); piloter('previous'); reveillerBarre(); break;
         case '+': case '=': piloter('addtime', { seconds: 60 }); reveillerBarre(); break;
         case '-': piloter('addtime', { seconds: -60 }); reveillerBarre(); break;
-        case 'escape': if (showQRCode) setShowQRCode(false); break;
+        case 'escape': setShowQRCode(false); setPanneau(false); break;
         default: break;
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggleFullscreen, showQRCode, code, piloter, reveillerBarre, state?.mode]);
-
-  // ---- QR de la télécommande, encodé localement ----
-  useEffect(() => {
-    let vivant = true;
-    QRCode.toDataURL(`${window.location.origin}/remote/${code}`, {
-      width: 440,
-      margin: 1,
-      color: { dark: '#0c1629', light: '#ffffff' },
-      errorCorrectionLevel: 'M',
-    })
-      .then((url) => { if (vivant) setQrDataUrl(url); })
-      .catch(() => { if (vivant) setQrDataUrl(null); });
-    return () => { vivant = false; };
-  }, [code]);
+  });
 
   // ---- derived ----
   const currentSession = state?.current_session;
-  const sessionColor = currentSession?.couleur || '#3b82f6';
+  const couleurBrute = currentSession?.couleur || '#3b82f6';
+  // Les couleurs de la charte sont denses : sur fond sombre, on les éclaircit.
+  const sessionColor = ['luxe', 'aurora'].includes(theme) ? `color-mix(in srgb, ${couleurBrute} 58%, white)` : couleurBrute;
   const total = state?.effective_total || Math.max(currentSession?.duree_secondes || 1, localTime);
   const progress = Math.max(0, Math.min(1, localTime / total));
-  const time = formatTime(localTime);
+  const time = { display: formatTemps(localTime) };
   const isCritical = state?.mode === 'play' && localTime <= 10 && localTime > 0;
-  const isOvertime = localTime < 0;
+  const isOvertime = state?.mode !== 'termine' && localTime < 0;
   // Ce qui arrive ensuite : l'information que le facilitateur cherche en
-  // priorité quand la séquence se termine.
+  // priorité quand la session se termine.
   const nextSession = state?.sessions?.[(state?.session_en_cours ?? 0) + 1] || null;
   const Renderer = THEME_RENDERERS[theme];
 
-  if (loading) {
+  if (erreur === 'introuvable' && !state) {
     return (
-      <div className={`tdisplay theme-${theme} td-loading`}>
-        <div className="loader" />
-        <p>Connexion au timer…</p>
+      <div className="tdisplay theme-aplat td-error">
+        <div className="td-error-card">
+          <h1>Aucun timer avec le code {code}</h1>
+          <p className="muted">Vérifiez les six chiffres. Un timer resté inutilisé plus de sept jours est supprimé.</p>
+          <a className="btn btn-primary" href="/">Saisir un autre code</a>
+        </div>
       </div>
     );
   }
 
-  if (error && !state) {
+  if (!state) {
     return (
-      <div className={`tdisplay theme-aplat td-error`}>
-        <div className="td-error-card">
-          <h1>Timer introuvable</h1>
-          <p className="muted">{error}</p>
-          <p className="muted">Code : {code}</p>
-        </div>
+      <div className="tdisplay theme-timetimer td-loading">
+        <div className="loader" />
+        <p>{enLigne ? 'Connexion au timer…' : 'Connexion impossible, nouvel essai…'}</p>
       </div>
     );
   }
@@ -556,8 +400,8 @@ export default function TimerDisplay() {
   return (
     <div
       ref={containerRef}
-      className={`tdisplay theme-${theme} ${isCritical ? 'is-critical' : ''} ${isOvertime ? 'is-overtime' : ''}`}
-      style={{ '--session-color': sessionColor }}
+      className={`tdisplay theme-${theme} ${isCritical ? 'is-critical' : ''} ${isOvertime ? 'is-overtime' : ''} ${barreVisible || panneau ? '' : 'est-calme'} ${panneau ? 'a-panneau' : ''}`}
+      style={{ '--session-color': couleurBrute }}
     >
       {/* Jauge plein écran : le fond lui-même se vide, lisible de très loin */}
       {theme === 'jauge' && (
@@ -576,9 +420,9 @@ export default function TimerDisplay() {
       <header className="td-header">
         <div className="td-session-meta">
           <span className="td-session-index">
-            Session {(state?.session_en_cours ?? 0) + 1} / {state?.total_sessions || 1}
+            Session {(state?.session_en_cours ?? 0) + 1} sur {state?.total_sessions || 1}
           </span>
-          <h1 className="td-session-name">{currentSession?.nom_session || 'Timer'}</h1>
+          <h1 className="td-session-name">{insecable(currentSession?.nom_session || 'Timer')}</h1>
           {isOvertime && <span className="td-over-badge">Temps dépassé</span>}
         </div>
       </header>
@@ -640,7 +484,7 @@ export default function TimerDisplay() {
 
       {/* Barre de commandes : apparaît au mouvement de souris, s'efface seule */}
       <div className={`td-barre ${barreVisible ? 'is-visible' : ''}`}>
-        <button onClick={() => piloter('previous')} title="Séquence précédente (←)" aria-label="Séquence précédente">
+        <button onClick={() => piloter('previous')} title="Session précédente (←)" aria-label="Session précédente">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" /></svg>
         </button>
         <button onClick={() => piloter('addtime', { seconds: -60 })} title="Retirer 1 minute (−)" aria-label="Retirer une minute">
@@ -661,8 +505,11 @@ export default function TimerDisplay() {
         <button onClick={() => piloter('addtime', { seconds: 60 })} title="Ajouter 1 minute (+)" aria-label="Ajouter une minute">
           +1 min
         </button>
-        <button onClick={() => piloter('next')} title="Séquence suivante (→)" aria-label="Séquence suivante">
+        <button onClick={() => piloter('next')} title="Session suivante (→)" aria-label="Session suivante">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M16 6h2v12h-2zM6 6l8.5 6L6 18z" /></svg>
+        </button>
+        <button onClick={() => setPanneau(true)} title="Modifier le déroulé (D)">
+          <Icone nom="liste" taille={18} /> Déroulé
         </button>
       </div>
 
@@ -674,7 +521,7 @@ export default function TimerDisplay() {
             {nextSession.nom_session}
           </span>
           <span className="td-next-dur">
-            {Math.round(nextSession.duree_secondes / 60)} min
+            {formatDuree(nextSession.duree_secondes)}
           </span>
         </div>
       )}
@@ -724,15 +571,12 @@ export default function TimerDisplay() {
           <span className="td-fin">
             Fin prévue&nbsp;
             <strong>
-              {new Date(state.fin_projetee).toLocaleTimeString('fr-FR', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
+              {formatHeure(state.fin_projetee)}
             </strong>
             {Math.abs(state.derive_secondes || 0) >= 60 && (
               <em className={state.derive_secondes > 0 ? 'td-fin-retard' : 'td-fin-avance'}>
                 {state.derive_secondes > 0 ? '+' : '−'}
-                {Math.round(Math.abs(state.derive_secondes) / 60)}&nbsp;min
+                {formatDuree(Math.round(Math.abs(state.derive_secondes) / 60) * 60)}
               </em>
             )}
           </span>
@@ -744,7 +588,7 @@ export default function TimerDisplay() {
 
         <div className="td-foot-right">
           <button className="td-icon-btn" onClick={() => setSoundEnabled((s) => !s)} title="Son (M)" aria-label={soundEnabled ? 'Couper le son' : 'Activer le son'}>
-            {soundEnabled ? '🔊' : '🔇'}
+            <Icone nom={soundEnabled ? 'son' : 'muet'} taille={18} />
           </button>
           <button className="td-icon-btn" onClick={toggleFullscreen} title="Plein écran (F)" aria-label="Basculer le plein écran">
             {isFullscreen ? (
@@ -773,13 +617,9 @@ export default function TimerDisplay() {
               initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
             >
-              <button className="td-qr-close" onClick={() => setShowQRCode(false)}>×</button>
+              <button className="td-qr-close" onClick={() => setShowQRCode(false)} aria-label="Fermer"><Icone nom="croix" taille={18} /></button>
               <h3>Piloter ce timer</h3>
-              {qrDataUrl ? (
-                <img src={qrDataUrl} alt="QR code vers la télécommande de ce timer" />
-              ) : (
-                <div className="td-qr-vide">QR indisponible — utilisez le lien ci-dessous</div>
-              )}
+              <QrCode url={`${window.location.origin}/remote/${code}`} alt="QR code vers la télécommande de ce timer" taille={220} />
               <p className="muted">Scannez pour piloter depuis un téléphone</p>
               <p className="td-qr-code">{state?.timer?.code || code}</p>
               <a
@@ -808,9 +648,9 @@ export default function TimerDisplay() {
               initial={{ scale: 0.85, y: 10 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.85, opacity: 0 }}
               style={{ borderColor: sessionColor }}
             >
-              <span className="td-transition-label" style={{ color: sessionColor }}>Session suivante</span>
+              <span className="td-transition-label">On passe à</span>
               <h2>{currentSession.nom_session}</h2>
-              <span className="td-transition-time">{formatTime(currentSession.duree_secondes).display}</span>
+              <span className="td-transition-time">{formatDuree(currentSession.duree_secondes)}</span>
             </motion.div>
           </motion.div>
         )}
@@ -827,13 +667,33 @@ export default function TimerDisplay() {
               className="td-complete-card"
               initial={{ scale: 0.85 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 200 }}
             >
-              <div className="td-complete-check">✓</div>
-              <h2>Terminé</h2>
-              <p className="muted">Toutes les sessions sont terminées</p>
+              <div className="td-complete-check"><Icone nom="coche" taille={52} /></div>
+              <h2>C’est terminé</h2>
+              <p>{state.sessions.length > 1 ? `${state.sessions.length} sessions tenues` : state.timer.name}</p>
+              <div className="td-complete-actions">
+                <button className="btn btn-primary" onClick={() => setPanneau(true)}><Icone nom="plus" taille={18} /> Ajouter une session</button>
+                <button className="btn btn-light" onClick={() => piloter('reset')}><Icone nom="rejouer" taille={18} /> Revenir au début</button>
+              </div>
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Le déroulé, modifiable sans quitter l'écran projeté */}
+      {panneau && (
+        <aside className="td-panneau" aria-label="Déroulé">
+          <header>
+            <h2>Déroulé</h2>
+            <button className="bouton-icone" onClick={() => setPanneau(false)} aria-label="Fermer le déroulé"><Icone nom="croix" /></button>
+          </header>
+          <SessionsEditor
+            compact focusAjout sessions={state.sessions} ops={ops}
+            direct={{ index: state.session_en_cours, mode: state.mode, restant: localTime }}
+          />
+        </aside>
+      )}
+      {!enLigne && <p className="td-hors-ligne" role="alert">Connexion perdue, le décompte continue sur cet écran</p>}
+      {noeud}
     </div>
   );
 }

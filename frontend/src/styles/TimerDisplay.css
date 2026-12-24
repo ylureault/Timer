@@ -244,7 +244,7 @@
 .tdisplay.is-overtime .aplat-time,
 .tdisplay.is-overtime .aurora-time {
   color: #ff6b5b !important;
-  animation: urgentPulse 1.8s ease-in-out infinite;
+  animation: alerte 1.8s ease-in-out infinite;
 }
 .tdisplay.theme-aplat.is-overtime .aplat-time { color: var(--danger) !important; }
 
@@ -465,7 +465,7 @@
 }
 
 /* ============================================================
-   TIME TIMER — réplique du cadran physique
+   CADRAN — un disque de couleur qui se résorbe
    ============================================================ */
 .tdisplay.theme-timetimer {
   background: var(--creme);
@@ -768,3 +768,74 @@
 @media (max-width: 640px) {
   .td-plein-ecran { display: none; }
 }
+
+/* ---------- Écran au repos : plus de curseur sur l'image projetée ---------- */
+.tdisplay.est-calme { cursor: none; }
+
+/* ---------- Panneau du déroulé ---------- */
+.td-panneau {
+  position: fixed; inset: 0 0 0 auto; z-index: 98; width: min(27rem, 100vw); padding: 1.1rem 1.1rem 5rem;
+  overflow-y: auto; overscroll-behavior: contain; background: var(--creme); color: var(--navy); text-align: left;
+  box-shadow: -24px 0 60px -30px rgba(0, 0, 0, .55); animation: panneau .32s var(--ease) both;
+}
+@keyframes panneau { from { transform: translateX(100%); } }
+.td-panneau > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: .8rem; }
+.td-panneau h2 { font-size: 1.3rem; }
+/* L'affichage se décale : le temps reste visible pendant qu'on retouche. */
+@media (min-width: 900px) {
+  .tdisplay { transition: background .5s ease, color .5s ease, padding .32s var(--ease); }
+  .tdisplay.a-panneau { padding-right: 27rem; }
+  .a-panneau .td-barre { left: calc((100vw - 27rem) / 2); }
+  .a-panneau .td-complete { right: 27rem; }
+  .a-panneau .td-plein-ecran { display: none; }
+}
+.td-hors-ligne { position: fixed; top: 0; left: 0; right: 0; z-index: 99; padding: .45rem 1rem; background: var(--danger); color: #fff; text-align: center; font-size: .9rem; font-weight: 600; }
+.td-complete-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .7rem; margin-top: 1.6rem; }
+.td-error-card .btn { margin-top: 1.2rem; }
+.td-error-card { padding: 0 1.5rem; max-width: 34rem; }
+.td-qr-card .qr { margin: 0 auto 14px; }
+.td-qr-close { display: inline-flex; align-items: center; justify-content: center; }
+.td-barre button { white-space: nowrap; }
+@media (max-width: 640px) {
+  .td-barre { width: max-content; max-width: calc(100vw - 1rem); gap: 4px; }
+  .td-barre button { padding: 0 9px; min-width: 40px; }
+}
+@media (max-height: 560px) {
+  .td-header { padding-top: 12px; }
+  .td-session-index { margin-bottom: 2px; }
+  .td-main { padding: 6px 24px; gap: 12px; }
+  .td-footer { padding-block: 8px; }
+  .tt-wrap { flex-direction: row; gap: 28px; }
+}
+
+.theme-timetimer.is-overtime .tt-time { color: var(--danger); animation: alerte 1.8s ease-in-out infinite; }
+
+.theme-timetimer.is-overtime .tt-face { fill: #fbd9d4; }
+.td-transition { background: rgba(5, 8, 16, .72); }
+.td-transition-label { color: rgba(255, 255, 255, .78); }
+.td-code { white-space: nowrap; }
+.theme-jauge .td-fin { opacity: 1; }
+.theme-jauge .td-fin em { background: rgba(2, 4, 10, .5); color: #fff; }
+@media (max-width: 420px) { .td-code { font-size: 0; } .td-code strong { font-size: .86rem; } }
+@media (min-width: 900px) { .a-panneau .toasts { left: calc((100vw - 27rem) / 2); } }
+
+/* Lisibilité : ces repères sont lus de loin, l'opacité ne doit pas les effacer. */
+.td-status, .td-status-pause { opacity: 1; }
+.td-next-label, .td-next-dur { opacity: .78; }
+
+@keyframes alerte { 50% { opacity: .72; } }
+
+/* Tout doit tenir dans la hauteur, portable 13 pouces et vidéoprojecteur compris. */
+.tdisplay { height: 100vh; height: 100dvh; grid-template-columns: minmax(0, 1fr); }
+.luxe-ring { max-width: min(80vw, 50vh); max-height: min(80vw, 50vh); }
+.luxe-time { font-size: clamp(2.6rem, min(17vw, 12vh), 9rem); }
+.aurora-wrap { width: min(86vw, 48vh); height: min(86vw, 48vh); }
+.aurora-orb { inset: -38%; }
+.aurora-time { font-size: clamp(3.4rem, min(24vw, 21vh), 14rem); }
+.aplat-time { font-size: clamp(4rem, min(22vw, 34vh), 16rem); }
+.jauge-time { font-size: clamp(4.5rem, min(26vw, 42vh), 20rem); }
+@media (max-height: 560px) { .tt-dial { width: min(50vh, 40vw); } }
+@media (max-height: 560px) { .aplat-wrap { gap: 12px; } .aplat-time { font-size: min(20vw, 26vh); } }
+/* En bas à droite : en haut, l'invitation recouvrait les titres longs. */
+.td-plein-ecran { top: auto; bottom: 84px; }
+@media (max-width: 900px), (max-height: 480px) { .td-plein-ecran { display: none; } }

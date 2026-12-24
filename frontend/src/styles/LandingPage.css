@@ -1076,3 +1076,71 @@
   font-size: 0.82rem;
 }
 .lp-espace-lien:hover { background: var(--jaune); color: var(--navy); }
+
+/* ============================================================
+   HÉROS EN VOLUME
+   ============================================================ */
+.lp-hero { padding-top: 3.2rem; padding-bottom: 3.2rem; }
+.lp-hero-grid { grid-template-columns: 1fr 1.05fr; gap: 1.5rem; }
+.lp-hero-title { text-wrap: balance; font-size: clamp(2.3rem, 5vw, 3.9rem); line-height: 1.06; }
+.lp-rotating-word { animation: motEntre .45s var(--ease) both; white-space: nowrap; }
+@keyframes motEntre { from { opacity: 0; transform: translateY(.25em); background-size: 0 32%; } to { opacity: 1; transform: none; background-size: 100% 32%; } }
+
+.hero3d { position: relative; width: 100%; aspect-ratio: 1.08; }
+.hero3d-dessin { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity .5s ease; }
+.hero3d-scene { position: absolute; inset: -4% -6%; opacity: 0; transition: opacity .7s ease; }
+.hero3d-scene canvas { display: block; width: 100% !important; height: 100% !important; }
+.hero3d.est-prete .hero3d-dessin { opacity: 0; }
+.hero3d.est-prete .hero3d-scene { opacity: 1; }
+.lp-mockup { max-width: 26rem; }
+
+.lp-usecase { display: flex; flex-direction: column; }
+.lp-usecase-pied { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; margin-top: auto; padding-top: 1rem; }
+.lp-usecase-meta { margin-top: 0; color: var(--gris-texte); }
+.lp-usecase-pied a { display: inline-flex; align-items: center; gap: .3rem; min-height: 40px; font-weight: 600; font-size: .95rem; }
+
+.lp-section-guides { padding-top: 0; }
+.lp-guides { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; list-style: none; }
+.lp-guides a { height: 100%; display: flex; flex-direction: column; gap: .4rem; padding: 1.3rem; background: var(--creme-2); border-radius: var(--radius-lg); color: var(--navy); transition: background var(--t-fast); }
+.lp-guides a:hover { background: var(--jaune); }
+.lp-guides h3 { font-size: 1.08rem; }
+.lp-guides p { font-size: .92rem; line-height: 1.5; color: var(--gris-texte); margin-bottom: .6rem; }
+.lp-guides a:hover p { color: var(--navy); }
+.lp-guides svg { margin-top: auto; }
+
+.lp-footer-inner { display: grid; grid-template-columns: 1.6fr 1fr 1fr; }
+.lp-footer-col { display: flex; flex-direction: column; gap: .15rem; }
+.lp-footer-col strong { font: 700 .98rem var(--font-titre); margin-bottom: .3rem; }
+.lp-footer-col a { color: var(--gris-texte); font-size: .95rem; padding: .28rem 0; }
+.lp-footer-col a:hover { color: var(--bleu); }
+.lp-footer-tagline { max-width: 24rem; }
+.lp-footer-copy, .lp-timers-note { color: var(--text-muted); }
+
+.lp-introuvable { max-width: 40rem; margin: 0 auto; padding: 7rem 1.5rem; text-align: center; }
+.lp-introuvable h1 { font-size: clamp(1.9rem, 4vw, 2.7rem); }
+.lp-introuvable p { margin: .8rem 0 1.8rem; color: var(--gris-texte); }
+.attente { min-height: 100vh; display: grid; place-items: center; background: var(--creme); }
+[id] { scroll-margin-top: 5.5rem; }
+
+@media (max-width: 960px) {
+  .lp-hero-grid { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .hero3d { max-width: 32rem; margin: 0 auto; }
+  .lp-guides { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 768px) {
+  /* Sur mobile, le titre et l'action passent avant la mise en scène. */
+  .lp-hero { padding: 1.8rem 1.1rem 1.5rem; }
+  .lp-hero-right { order: 0; }
+  .lp-hero-title { font-size: clamp(2.1rem, 9.5vw, 2.7rem); }
+  .lp-footer-inner { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) { .lp-guides { grid-template-columns: 1fr; } }
+
+.lp-join-input { min-width: 0; }
+.lp-section-alt > * { max-width: calc(var(--wrap) - 3rem); }
+.lp-section-steps { padding-top: 4.5rem; padding-bottom: 2rem; }
+.lp-section-faq { display: grid; grid-template-columns: 1fr 1.9fr; gap: 2rem; align-items: start; }
+.lp-section-faq .lp-faq { max-width: none; }
+.lp-section-guides { padding-bottom: 1.5rem; }
+@media (max-width: 960px) { .lp-section-faq { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+@media (max-width: 768px) { .lp-section-steps { padding-top: 3rem; } .lp-espace-accroche { justify-content: center; } }
